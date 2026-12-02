@@ -23,9 +23,15 @@ final class BeamMap
         $ox=($b[1]-$a[1])/$length*$offset;$oy=-($b[0]-$a[0])/$length*$offset;
         $norm=sqrt(1+$dz*$dz);$fx=$dx/$norm;$fy=$dy/$norm;$fz=$dz/$norm;
         $right=[$dy,-$dx,0];$up=[-$dx*$fz,-$dy*$fz,1/$norm];
+        $cross=$profile['cross_grade']??0.;
+        if(abs($cross)>1e-9){
+            // Physical banking is relative to the road's original point order, including at Finish.
+            $bank=$end?-$cross:$cross;$u=[-$dx*$dz-$dy*$bank,-$dy*$dz+$dx*$bank,1.];$un=sqrt(array_sum(array_map(static fn($v)=>$v*$v,$u)));$up=array_map(static fn($v)=>$v/$un,$u);
+            $right=[$fy*$up[2]-$fz*$up[1],$fz*$up[0]-$fx*$up[2],$fx*$up[1]-$fy*$up[0]];
+        }
         // Rotate local X/Y by 180 degrees; retain up/grade and spawn position.
-        return ['class'=>'SpawnSphere','name'=>$end?'spawns_end':'spawns_start','__parent'=>'MissionGroup','position'=>[$p[0]+$ox,$p[1]+$oy,$p[2]+0.8],
-            'rotationMatrix'=>[-$right[0],-$right[1],0,-$fx,-$fy,-$fz,$up[0],$up[1],$up[2]],'scale'=>[1,1,1],'dataBlock'=>'SpawnSphereMarker','autoplaceOnSpawn'=>false];
+        return ['class'=>'SpawnSphere','name'=>$end?'spawns_end':'spawns_start','__parent'=>'MissionGroup','position'=>[$p[0]+$ox,$p[1]+$oy,$p[2]+$cross*$offset+0.8],
+            'rotationMatrix'=>[-$right[0],-$right[1],-$right[2],-$fx,-$fy,-$fz,$up[0],$up[1],$up[2]],'scale'=>[1,1,1],'dataBlock'=>'SpawnSphereMarker','autoplaceOnSpawn'=>false];
     }
     /** Follow road chainage from a spawn, not a straight offset across bends. */
     public static function archAnchor(array $road,array $profiles,array $spawn,bool $end,float $distance=30.48): array
@@ -91,12 +97,31 @@ final class BeamMap
             if($i>0 && abs($z-($road[$i-1][2]+$origin-self::ROAD_ELEVATION_OFFSET_M))/max(0.01,hypot($p[0]-$points[$i-1][0],$p[1]-$points[$i-1][1]))>0.35)throw new \RuntimeException('The sampled elevation creates an unsupported road grade. Higher-quality road elevation is required for this stretch.');
             $road[]=[$p[0],$p[1],$z-$origin+self::ROAD_ELEVATION_OFFSET_M];if($profiles[$i]['estimated_lanes'])$estimated++;
         }
-        $carriageways=[];foreach($plan['carriageways']??[] as $input)$carriageways[]=BeamCarriageways::conformMerges(BeamTrack::prepare($input,$plan,$raster,$origin,$progress),$road,$profiles,$plan['bounds']);
+        $banking=BeamBanking::emptyReport(isset($plan['banking_data'])?'no_trustworthy_evidence':'not_requested');
+        if(isset($plan['banking_data'])){
+            $progress('Applying accepted banking evidence and conservative transitions');
+            $bankSections=[];foreach($plan['banking_data']['sections']??[] as $section)$bankSections[$section['track']][]=$section;
+            $banking['acquisition']=$plan['banking_data']['acquisition']??[];
+        }
+        $carriageways=[];foreach($plan['carriageways']??[] as $input){
+            $track=BeamCarriageways::conformMerges(BeamTrack::prepare($input,$plan,$raster,$origin,$progress),$road,$profiles,$plan['bounds']);
+            $carriageways[]=$track;
+        }
+        // Resolve existing mapped XY/width corrections before checking evidence alignment.
+        foreach($carriageways as &$track)$track=BeamMedian::separate($road,$profiles,$track,$coveredSpans);unset($track);
+        $bankAnchors=$anchors;
+        foreach($plan['intersection_data']['branches']??[] as $branch)if($branch['points']??[])$bankAnchors[]=$branch['points'][count($branch['points'])-1];
+        if(isset($plan['banking_data'])){$bank=BeamBanking::apply($road,$profiles,$bankSections['primary']??[],$plan['bounds'],$coveredSpans,$bankAnchors);$profiles=$bank['profiles'];$banking['tracks']['primary']=$bank['report'];unset($bank);}
         foreach($carriageways as &$track){
-            $track=BeamMedian::separate($road,$profiles,$track,$coveredSpans);
+            if(isset($plan['banking_data'])){$bank=BeamBanking::apply($track['road'],$track['profiles'],$bankSections[$track['name']]??[],$plan['bounds'],array_merge($track['bridges'],$track['tunnels']),$bankAnchors);$track['profiles']=$bank['profiles'];$banking['tracks'][$track['name']]=$bank['report'];unset($bank);}
             $track['context']=BeamIntersections::prepare($track['intersection_data']??['branches'=>[]],$track['road'],$track['profiles'],$raster,$plan['bounds'],$origin,array_merge($track['bridges'],$track['tunnels']),$progress);
             $track['context']=BeamTraffic::turnarounds($track['context'],$track['road'],$track['profiles'],$raster,$origin,$progress,$plan['building_data']['footprints']??[]);
         }unset($track);
+        foreach($banking['tracks'] as $t)foreach(['applied_nodes','selected_sections','total_sections'] as $field)$banking[$field]+=$t[$field];
+        if($banking['applied_nodes']){$banking['status']='applied';$banking['reason']=null;}
+        $banking['context_roads']='Ramp and cross-road banking is unknown in this vertical slice; existing connected-junction grading is retained.';
+        if(isset($plan['banking_data']))$plan['banking_data']=['acquisition'=>$banking['acquisition'],'section_count'=>$banking['total_sections'],'evidence_location'=>'banking.tracks in the report retains per-section evidence and decisions'];
+        unset($bankSections,$bankAnchors);
         if(count($road)+array_sum(array_map(static fn($t)=>count($t['road']),$carriageways))>20000)throw new \RuntimeException('Combined carriageway geometry exceeds 20,000 samples. Select a shorter stretch.');
         $intersectionData=$plan['intersection_data']??['branches'=>[]];
         $intersectionData['main_surfaces']=[['name'=>'primary','points'=>$road,'source_points'=>$plan['points'],'profiles'=>$profiles,'spans'=>$coveredSpans]];
@@ -142,7 +167,7 @@ final class BeamMap
         $preparedIntersections=BeamTraffic::turnarounds($preparedIntersections,$road,$profiles,$raster,$origin,$progress,$plan['building_data']['footprints']??[]);
         $networkStructures=BeamNetworkStructures::tracks($preparedIntersections);
         $tunnelTracks=array_merge($carriageways,$networkStructures);
-        $explicitPavement=(bool)$carriageways||(bool)$tunnels||(bool)$preparedIntersections['roads']||$rounded!==$plan['points']||$world!==$sourceWorld;
+        $explicitPavement=(bool)$carriageways||(bool)$tunnels||(bool)$preparedIntersections['roads']||$rounded!==$plan['points']||$world!==$sourceWorld||$banking['applied_nodes']>0;
         $progress('Shaping the road corridor while preserving surrounding terrain');
 
         $bridgeMask=str_repeat("\0",$n*$n);
@@ -588,6 +613,8 @@ final class BeamMap
                 'sources'=>['elevation'=>'USGS 3DEP bare-earth elevation','aerial'=>'USGS/USDA NAIP imagery','roads'=>'OpenStreetMap contributors'],
                 'limitations'=>['Road elevation is sampled from bare-earth terrain, then smoothed; banking and road engineering are estimated.','Aerial colors and regional heuristics estimate scenery; they do not reconstruct individual real objects.','Fixed beam/slab bridges and viaducts up to 2000 meters use estimated approach-derived decks. Complex bridges and unsupported tunnel types are refused. Simple tunnel profiles, clearance and portals are estimated from approaches; not surveyed. Unmapped structures may be inaccurate.','Navigation includes the primary road, side branches and supported synthetic return loops. Enable traffic in-game; maneuvers require in-game validation.','Requires in-game v0.40 validation.']];
             $report['time_trials']=$timeTrials['report'];
+            $report['banking']=$banking;
+            $report['limitations'][0]='Road centerline elevation is sampled from bare-earth terrain and smoothed. Accepted banking evidence changes planar cross sections; unknown, crowned and protected sections retain existing defaults. See banking provenance and rejection reasons.';
             $report['sweepline_version']=Version::number();
             $report['build_log']='build.log';
             $report['worker_memory']=['heap_before_diagnostics_bytes'=>memory_get_usage(true),'peak_heap_bytes'=>memory_get_peak_usage(true),'php_limit'=>ini_get('memory_limit')];
@@ -601,6 +628,7 @@ final class BeamMap
             $zip->addFromString('INSTALL.txt',Version::label()." BeamNG.drive v0.40 map\nCopy this ZIP into the mods folder opened from BeamNG Launcher > Manage User Folder. Do not unpack. Open Free Roam, choose ".$plan['name']." - SweepLine, then Start or End.\nStart is the default spawn. Two time-trial events are available at the Start and Finish arches in Free Roam. Each uses your current vehicle, follows the selected road between the arches, and records its own best time. Reverse follows the same selected carriageway in the opposite simulation direction. Detailed selection, sources, processing and geometry diagnostics: build.log at the root of this ZIP. Source attribution and approximation details: ".$base."sweepline-report.json\nOpenStreetMap data: https://www.openstreetmap.org/copyright\nUses installed BeamNG.drive 0.40 vegetation from Utah, West Coast USA, East Coast USA or Johnson Valley. Required references are listed in the report. No BeamNG game assets are redistributed. Package structure tested; in-game compatibility must be verified in v0.40.\n");
             $progress('Finalizing the map ZIP');
             $profileFields=array_flip(['road_class','lanes','forward','backward','oneway','legal_forward','width_m','carriageway_width_m','shoulder_m','estimated_lanes','estimated_width','transition','lane_transition_at_m','unmarked','open_edge_left','open_edge_right','mapped_merge_aligned','shared_junction_paint','section_override']);
+            $profileFields+=array_flip(['cross_grade','banking_kind','banking_source_id','banking_observed_ratio','banking_transition']);
             $summarize=static fn($p)=>array_intersect_key($p,$profileFields);
             $tracks=[];foreach($carriageways as $track)$tracks[]=['name'=>$track['name'],'points'=>$track['road'],'profiles'=>array_map($summarize,$track['profiles']),'bridges'=>$track['bridges'],'tunnels'=>$track['tunnels'],'intersections'=>$track['context']];
             $generated=['primary'=>['points'=>$road,'profiles'=>array_map($summarize,$profiles),'chainage_m'=>$chain],'carriageways'=>$tracks,'intersections'=>$preparedIntersections,'raster_provenance'=>$raster->provenance,'spawn_start'=>$start,'spawn_finish'=>$end];

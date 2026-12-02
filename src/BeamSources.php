@@ -20,10 +20,10 @@ final class BeamSources
             }
         }
     }
-    public static function run(array $command,callable $checkpoint,int $timeout=180): string
+    public static function run(array $command,callable $checkpoint,int $timeout=180,string $context='Geographic raster'): string
     {
         $pipes=[];$process=proc_open($command,[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,null,null,['bypass_shell'=>true]);
-        if(!is_resource($process))throw new \RuntimeException('Could not launch GDAL. Rerun the installer to install gdal-bin.');
+        if(!is_resource($process))throw new \RuntimeException($context==='Geographic raster'?'Could not launch GDAL. Rerun the installer to install gdal-bin.':'Could not launch '.$context.'. Rerun the installer to verify its CLI dependencies.');
         fclose($pipes[0]);stream_set_blocking($pipes[1],false);stream_set_blocking($pipes[2],false);
         $started=time();$last=0;$output='';$error='';$exit=-1;
         try {
@@ -32,11 +32,11 @@ final class BeamSources
                 $status=proc_get_status($process);
                 if(!$status['running']){$exit=$status['exitcode'];break;}
                 if(time()-$last>=1){$checkpoint();$last=time();}
-                if(time()-$started>$timeout)throw new \RuntimeException('Geographic raster processing timed out.');
+                if(time()-$started>$timeout)throw new \RuntimeException($context.' processing timed out.');
                 usleep(100000);
             }
             $output.=stream_get_contents($pipes[1]);$error.=stream_get_contents($pipes[2]);
-            if($exit!==0)throw new \RuntimeException('Geographic raster conversion failed. Verify gdal-bin and the provider coverage. '.substr(trim($error),0,350));
+            if($exit!==0)throw new \RuntimeException(($context==='Geographic raster'?'Geographic raster conversion failed. Verify gdal-bin and the provider coverage. ':$context.' failed. Verify the installer-managed LAS/LAZ CLI dependencies. ').substr(trim($error),0,350));
             return $output;
         } finally {
             $status=proc_get_status($process);if($status['running']){proc_terminate($process);usleep(100000);proc_terminate($process,9);}

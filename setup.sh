@@ -113,7 +113,22 @@ project_provision_superadmin() {
 }
 
 # Project hooks: customize these and keep them idempotent.
+project_install_lidar() {
+    # GDAL already uses Python. This is a local-file CLI, never a Python server.
+    local python_bin=python3 tools_dir="$APP_DIR/vendor/lidar-tools"
+    if ! python3 "$APP_DIR/bin/lidar-decode.py" --probe >/dev/null 2>&1; then
+        if [[ -L "$tools_dir" ]]; then die "Refusing a symlinked LiDAR tool directory."; fi
+        [[ ! -e "$tools_dir" || -f "$tools_dir/pyvenv.cfg" ]] || die "Refusing an unrecognized LiDAR tool directory."
+        if [[ ! -x "$tools_dir/bin/python" ]]; then
+            python3 -m venv --system-site-packages "$tools_dir"
+        fi
+        "$tools_dir/bin/python" -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps -r "$APP_DIR/config/lidar-requirements.txt"
+        python_bin="$tools_dir/bin/python"
+    fi
+    "$python_bin" "$APP_DIR/bin/lidar-decode.py" --probe || die "LiDAR decoder verification failed."
+}
 project_install() {
+    project_install_lidar
     [[ "$DB_HOST" == "127.0.0.1" && "$DB_PORT" == "5432" ]] || die "Automatic provisioning requires the local PostgreSQL cluster on 127.0.0.1:5432."
     [[ "$DB_NAME" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ && "$DB_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || die "Invalid deployed database identifiers."
     owner="$(runuser -u postgres -- psql -tAc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='$DB_NAME'")"
@@ -168,7 +183,11 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 if [[ "$DEPLOYED" != "1" ]]; then
-    packages=(postgresql postgresql-contrib nginx cron curl unzip openssl rsync ca-certificates fonts-dejavu-core iproute2 osmium-tool gdal-bin)
+    packages=(postgresql postgresql-contrib nginx cron curl unzip openssl rsync ca-certificates fonts-dejavu-core iproute2 osmium-tool gdal-bin python3 python3-numpy python3-venv)
+    # Trixie supplies both libraries; older releases use an isolated, pinned CLI venv.
+    if apt-cache show python3-laspy >/dev/null 2>&1 && apt-cache show python3-laszip >/dev/null 2>&1; then
+        packages+=(python3-laspy python3-laszip)
+    fi
     if command -v php >/dev/null 2>&1; then
         installed_php="$(php -r 'echo PHP_MAJOR_VERSION,".",PHP_MINOR_VERSION;')"
         packages+=("php$installed_php-cli" "php$installed_php-fpm" "php$installed_php-pgsql" "php$installed_php-mbstring" "php$installed_php-xml" "php$installed_php-curl" "php$installed_php-zip" "php$installed_php-gd")

@@ -92,6 +92,8 @@ Terrain color saturation now uses a centralized 1.5 multiplier. The corridor rec
 
 New BeamNG exports start at 18:20 (6:20 PM) with time progression disabled. Both scene clock fields use the engine's noon-based normalized clock value 380/1440. Players can still change the time in-game; regenerate older ZIPs to update their default.
 
+Confidence-gated [road banking](banking.md) uses fresh, bounded USGS point-cloud reads for the selected road and opposite carriageways. Its Geographic context stage reports coverage, downloads and decoding; Road shaping applies eligible slopes and transitions. Completed exports show a banking summary. Unknown, significant crowned, structure and junction sections retain existing cross sections. The detailed report/build.log records evidence, uncertainty, source dates, selected sections and applied slopes. Existing elevation/aerial/scenery caching remains unchanged.
+
 ## General mountain vegetation inference
 
 Vegetation placement now combines a broad regional/elevation prior with nine neighboring raw aerial-color samples, rather than requiring a single bright-green pixel before any tree can spawn. Shaded or muted canopy can support trees; coherent strongly blue neighborhoods remain excluded as water. Western montane settings increase tree probability and favor the installed stock pine model. Bright neutral bare/snow-like terrain suppresses trees, and a latitude-adjusted high-elevation fade prevents the heuristic from adding forests indefinitely uphill.

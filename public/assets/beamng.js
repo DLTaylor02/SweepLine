@@ -9,9 +9,9 @@
       [/Finalizing.*ZIP/i,12],[/Placing regional scenery/i,11],[/Building road surfaces/i,10],
       [/Writing collision|Blending bounded aerial|Writing terrain materials/i,9],
       [/Building bridges|Updating tunnel seams|Building exact pavement-edge median/i,8],
-      [/Preparing mapped water surfaces/i,7],[/Shaping the road|Checking and removing terrain/i,6],
+      [/Preparing mapped water surfaces/i,7],[/Shaping the road|Checking and removing terrain|Applying accepted banking/i,6],
       [/Validating elevation|Classifying grass|aerial shadows/i,5],
-      [/Preparing geographic context|Preparing terrain|Fetching mapped water|water boundaries|building|guardrail|intersecting road/i,4],
+      [/Banking evidence|LiDAR|Preparing geographic context|Preparing terrain|Fetching mapped water|water boundaries|building|guardrail|intersecting road/i,4],
       [/NAIP|aerial|Aligning aerial/i,3],[/USGS elevation|Aligning dem/i,2],[/Matching.*(carriageway|road network)/i,1]
     ];
     return stages.find(([pattern])=>pattern.test(message))?.[1]??null;
@@ -65,6 +65,7 @@
       status.textContent=failed?'BeamNG export could not be generated. '+(job.error||job.progress||'No reason was returned. Please retry; if it persists, ask a SuperAdmin to check Manage.'):(cancelled?'Export cancelled. Last activity: '+(job.progress||steps[stage]):(job.progress||''));
       if(busy&&Number.isInteger(job.queue_position)&&Number.isInteger(job.queue_total))status.textContent=(job.status==='queued'?'In queue ':'Processing ')+job.queue_position+' of '+job.queue_total+(job.status==='running'&&job.progress?' · '+job.progress:'');
       if(failed&&job.progress)status.textContent+=' Last activity: '+job.progress;
+      if(ready&&job.banking_summary)status.textContent+=' '+job.banking_summary;
       if(busy&&job.cancel_requested)status.textContent='Cancellation requested. Last activity: '+(job.progress||steps[stage]);
       const warnings=typeof job.warning==='string'?[...new Set(job.warning.trim().split(/(?<=[.!?])\s+/).filter(Boolean))]:[];
       notices.hidden=failed||warnings.length===0;noticeTitle.textContent='Export notices ('+warnings.length+')';noticeBody.textContent=warnings.join('\n');

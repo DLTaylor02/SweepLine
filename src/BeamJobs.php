@@ -89,6 +89,7 @@ final class BeamJobs
         if($row['status']==='complete' && strtotime($row['expires_at'])<=time()){$row['status']='expired';$row['progress']='Download expired. Generate a new export.';}
         $row['report']=$row['report']?json_decode($row['report'],true,512,JSON_THROW_ON_ERROR):null;
         $row['stages']=BeamStages::LABELS;$row['stage']=$row['status']==='complete'?count(BeamStages::LABELS):(int)($row['report']['progress_stage']??BeamStages::index($row['progress']));
+        $row['banking_summary']=isset($row['report']['banking'])?BeamBanking::summary($row['report']['banking']):null;
         foreach($row['report']['carriageways']['tracks']??[] as $track)if(!empty($track['intersection_context']['warning']))$row['warning']=trim(($row['warning']??'').' '.$track['intersection_context']['warning']);
         if(!empty($row['report']['carriageways']['matching']['warning']))$row['warning']=trim(($row['warning']??'').' '.$row['report']['carriageways']['matching']['warning']);
         if(!empty($row['report']['building_data']['warning']))$row['warning']=trim(($row['warning']??'').' '.$row['report']['building_data']['warning']);
@@ -229,6 +230,7 @@ final class BeamJobs
             }
             if(isset($plan['guardrail_data']['lines'])){$railIds=[];foreach($plan['guardrail_data']['lines'] as $line)foreach($line['osm_ids']??[] as $osmId)$railIds[$osmId]=true;$plan['guardrail_data']['source_ways']=count($railIds);}
             if(!$this->rasterSource)$plan['water_data']=BeamWaterSources::fetch($this->db,$plan,$dir,$progress);
+            if(!$this->rasterSource)$plan['banking_data']=BeamLidar::fetch($this->db,$plan,$dir,$progress,$raster);
             foreach(scandir($dir) as $inputFile)if(preg_match('/\\.(tif|json|bin|hdr|xml)$/i',$inputFile))$buildLog->artifact($inputFile,$dir.'/'.$inputFile);
             $report=BeamMap::build($plan,$raster,$id,$dir.'/map.zip.part',$progress,null,$buildLog);$report['progress_stage']=count(BeamStages::LABELS);$progress(null);
             $this->db->beginTransaction();

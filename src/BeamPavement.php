@@ -18,7 +18,8 @@ final class BeamPavement
     {
         if(isset($profiles[$i]['section_override']))return $profiles[$i]['section_override'];
         $a=$points[max(0,$i-1)];$b=$points[min(count($points)-1,$i+1)];$dx=$b[0]-$a[0];$dy=$b[1]-$a[1];$length=hypot($dx,$dy)?:1;$half=$profiles[$i]['width_m']/2;$p=$points[$i];
-        return [[$p[0]-$dy/$length*$half,$p[1]+$dx/$length*$half,$p[2]],[$p[0]+$dy/$length*$half,$p[1]-$dx/$length*$half,$p[2]]];
+        $cross=$profiles[$i]['cross_grade']??0.;
+        return [[$p[0]-$dy/$length*$half,$p[1]+$dx/$length*$half,$p[2]-$cross*$half],[$p[0]+$dy/$length*$half,$p[1]-$dx/$length*$half,$p[2]+$cross*$half]];
     }
     /** Find the existing main-road boundary along a ray from the branch face. */
     public static function boundary(array $end,array $direction,array $road,array $profiles,array $join): ?array

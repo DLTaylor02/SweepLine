@@ -24,6 +24,9 @@ find src bin public tests -name '*.php' -print0 | xargs -0 -n1 php -l
 bash -n setup.sh
 bash tests/installer-user.sh
 bash tests/installer-admin.sh
+bash tests/installer-lidar.sh
+# Native Debian LAS/LAZ libraries (or use vendor/lidar-tools/bin/python for the fallback):
+python3 tests/lidar-decoder.py
 ```
 
 Integration tests require a **fresh disposable** PostGIS database with the extension already enabled; never use production credentials. Set database environment variables, then:
@@ -39,7 +42,7 @@ bash tests/http.sh http://127.0.0.1:8099
 
 Tests cover geometry, continuity, controls, scores, length bounds, geographic planning, ZIP ingestion, migration idempotence, dataset activation, queue deduplication, authentication/CSRF and admin authorization. HTTP tests create fixture users only in the disposable test database. The Linux CI workflow supplies PHP/PostGIS checks. A real acceptance run should additionally verify automatic provider downloads, preparation progress, map interaction, terminal SuperAdmin provisioning and user management on Debian.
 
-This Windows workspace has no PHP/PostgreSQL runtime. JavaScript behavior and shell syntax can be checked here, but PHP/PostGIS execution, provider integration and actual Debian deployment are not claimed verified until run in the documented environment.
+Portable development PHP, Node and LAS/LAZ tools can run the offline suites on Windows. Native PostgreSQL/PostGIS integration, actual Debian installation and BeamNG in-game validation require their respective environments; report them separately from local checks. See the [banking verification record](banking-validation.md) for the public LiDAR/reference comparison and its limits.
 
 ## Fast validation
 

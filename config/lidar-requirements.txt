@@ -1,0 +1,4 @@
+# Fallback only when the Debian LAS/LAZ libraries are unavailable.
+# NumPy comes from Debian python3-numpy; do not replace global Python packages.
+laspy==2.5.4
+lazrs==0.6.2

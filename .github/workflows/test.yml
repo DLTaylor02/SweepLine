@@ -33,8 +33,15 @@ jobs:
       - run: bash -n reset-superadmin && bash -n setup.sh && bash -n bin/prepare-extract.sh && bash -n tests/http.sh
       - run: bash tests/installer-user.sh
       - run: bash tests/installer-admin.sh
+      - run: bash tests/installer-lidar.sh
       - run: node --unhandled-rejections=strict tests/frontend.test.js
       - run: node --unhandled-rejections=strict tests/regions-frontend.test.js
+      - name: Verify bounded native LiDAR decoding
+        run: |
+          sudo apt-get install -y python3-numpy python3-venv
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/sweepline-lidar"
+          "$RUNNER_TEMP/sweepline-lidar/bin/python" -m pip install --only-binary=:all: --no-deps -r config/lidar-requirements.txt
+          "$RUNNER_TEMP/sweepline-lidar/bin/python" tests/lidar-decoder.py
       - run: php tests/run.php --integration
       - run: php bin/bootstrap-app.php
       - run: |

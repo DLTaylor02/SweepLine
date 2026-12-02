@@ -79,6 +79,10 @@ async function testBeamControls(source){
   const noticePanel=noticesRow.children[1].children[4];
   check(!noticePanel.hidden&&noticePanel.tag==='details'&&noticePanel.children[0].textContent==='Export notices (2)','Export warnings use expandable details and deduplicate repeated sentences');
   check(noticePanel.children[1].textContent==='Ramp limits.\nWater incomplete.'&&!noticesRow.children[1].children[1].textContent.includes('Water incomplete'),'Detailed notices stay available without flooding the main status');
+  tasks.length=0;
+  window.sweeplineRequest=async(path,options)=>options?{id:'f'.repeat(32),status:'queued',progress:'Queued'}:{status:'complete',download_url:'/banked.zip',progress:'Ready',banking_summary:'Banking: 12 sections use LiDAR-estimated evidence.'};
+  const bankedRow=new Element('div');window.sweeplineBeamExport(bankedRow,{id:98});await bankedRow.children[0].onclick({preventDefault(){}});await tasks.shift()();
+  check(bankedRow.children[1].children[1].textContent.includes('12 sections use LiDAR-estimated evidence'),'Completed exports show their banking evidence summary');
   return checks;
 }
 if(typeof require==="function"&&require.main===module){testBeamControls(require("fs").readFileSync(require("path").join(__dirname,"../public/assets/beamng.js"),"utf8")).then(n=>console.log(n+" BeamNG frontend checks passed")).catch(e=>{console.error(e);process.exitCode=1;});}

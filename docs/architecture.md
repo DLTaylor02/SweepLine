@@ -1,5 +1,15 @@
 # Architectural decisions
 
+## Confidence-gated export banking
+
+Banking follows the existing PHP CLI export lane, using PostGIS for road-station projection and a short-lived LAS/LAZ decoder for bounded local files. It adds no persistent service, public endpoint, credentials or database schema. Existing authenticated/CSRF-protected job creation and cancellation apply. Evidence and applied slopes persist in the existing report JSONB and export build.log. See [banking providers, criteria and limitations](banking.md).
+
+`BeamLidar` discovers real public USGS EPT coverage, matches work-unit dates/vertical units and acquires only intersecting octree nodes under byte/request/time limits. `BeamBankFit` separates longitudinal grade, cross slope and a central crown using robust fits. `BeamBanking` compares quality per section, rejects disagreements and proposed/unverified designs, and permits an unknown result. The shared evidence kinds do not imply that working mobile-survey or engineering network connectors exist; none were verified for this release, so none are advertised as integrated.
+
+Accepted planar slopes enter the existing pavement profiles before junction preparation and terrain shaping. Existing COLLADA collision geometry, paint and terrain-contact paths share the resulting section heights. Lane XY/width/taper data and centreline elevations are unchanged. Reversal changes slope sign; spawn heights/roll follow the surface. Unknowns, substantial crowns, estimated bridges/tunnels and junction cores retain their existing sections. Transitions are bounded geometry estimates and are recorded separately from observed slopes. No curvature/speed-derived bank angles or road-specific production rules are used.
+
+Native Debian LAS libraries are preferred; older Debian releases use a private pinned CLI venv rather than global pip or another daemon. Banking reads are fresh and job-local; the previously agreed one-week cache for other BeamNG sources is preserved. Provider failures degrade to explicit unknown banking instead of failing otherwise valid exports. Quality scores and uncertainty floors are conservative heuristics, not calibrated probabilities or proof of measured accuracy. Independent records and in-game verification have separate evidentiary roles.
+
 ## 1. Preserve the deployment contract
 
 Adapt the supplied installer rather than replace it. Keep its configuration, helper functions, project hooks, rsync exclusions, non-login user, FPM socket, NGINX template, service checks, and systemd hardening. Extend it with resource ownership checks, version-specific PHP/PostGIS package selection, migrations, HTTP health verification, and NGINX configuration rollback. Database provisioning is deliberately limited to the local default cluster so an environment override cannot silently target a different cluster. Existing marked deployments use their deployed credentials.

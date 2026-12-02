@@ -4,6 +4,8 @@ Every commit is a release. Versions are maintained explicitly in VERSION; there 
 
 ## Commit release notes
 
+- **0.197.0:** Add a functional, bounded USGS 3DEP EPT/LAZ road-banking pipeline with real coverage discovery, verified work-unit dates/vertical units, local pavement-interior decoding and robust grade/bank/crown separation. Compare confidence per section with explicit unknowns, source disagreement and design-status gates; record provenance, rejections, uncertainty and applied transitions. Apply accepted planar slopes to selected/opposite roads using existing collision pavement, paint, spawn and bank-aware terrain paths; protect structures/junctions and retain existing defaults for unsupported crowns or missing evidence. Add cancellable preparation messages, completed-export summaries, safe installer-managed decoder dependencies, synthetic/native/archive/projection checks and provider/limitation documentation. No mobile/as-built network connector or measured-accuracy claim is implied. Fresh banking reads preserve other sources' one-week caching; fresh exports require in-game validation.
+
 - **0.196.0:** Set new BeamNG exports to 18:20 (6:20 PM) in both startup and runtime clock fields, retaining paused time progression. Update the clock regression check and documentation.
 
 - **0.195.0:** Set new BeamNG exports to 18:10 (6:10 PM), updating both startup and runtime clock fields while keeping time progression disabled. Update the generated-archive clock check and documentation. Regenerate older exports to use the new default.
