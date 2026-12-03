@@ -53,7 +53,7 @@ final class BeamBanking
             if(!in_array($e['kind']??'', ['lidar-estimated','measured','design-derived'],true))$reasons[]='unsupported_evidence_kind';
             if(($source['condition']??'existing')==='proposed')$reasons[]='proposed_design_not_existing_condition';
             if(($e['kind']??'')==='design-derived'&&($source['condition']??'')!=='verified-as-built')$reasons[]='unverified_as_built_condition';
-            foreach(['slope','uncertainty_ratio','quality_score','coverage','residual_m'] as $field)if(!isset($e[$field])||!is_numeric($e[$field])||!is_finite((float)$e[$field]))$reasons[]='missing_quality_measurements';
+            foreach(['slope','uncertainty_ratio','quality_score','coverage','residual_m'] as $field)if(!isset($e[$field])||!is_numeric($e[$field])||!is_finite((float)$e[$field])){$reasons[]='missing_quality_measurements';$e[$field]=null;}
             if(in_array('missing_quality_measurements',$reasons,true)){$e['reasons']=array_values(array_unique($reasons));$rejections[]=$e;continue;}
             if(($e['coverage']??0)<$c['min_coverage']||($e['coverage']??2)>1||($e['uncertainty_ratio']??-1)<0||($e['uncertainty_ratio']??INF)>$c['max_uncertainty']||abs($e['slope']??INF)>$c['max_bank']||($e['residual_m']??-1)<0||($e['residual_m']??INF)>$c['max_residual_m']||($e['quality_score']??0)<$c['min_score']||($e['quality_score']??101)>100)$reasons[]='quality_requirements_not_met';
             if(!is_string($source['id']??null)||$source['id']===''||!is_string($source['collected_end']??null)||strtotime($source['collected_end'])===false)$reasons[]='missing_source_provenance';

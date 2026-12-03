@@ -51,6 +51,8 @@ Centralized initial gates are in `config/banking.php`:
 
 These are conservative initial engineering heuristics, not validated accuracy thresholds or calibrated statistical intervals. The estimator retains its fitted crown and residuals even when rejecting a section. Significant crowns remain at the default cross section because the current ribbon cannot represent a central crease accurately; insignificant fitted crown is recorded but not added as geometry.
 
+A shifted alignment probe can become mathematically indeterminate when samples are narrowly distributed across the pavement. Such sections record `alignment_probe_failed`, with null sensitivity/uncertainty, and remain unbanked. Unavailable measurements are never represented as infinity or zero in JSON diagnostics; an indeterminate fit does not abort the rest of the export.
+
 Eligible evidence is ordered by measured quality and then recency, not simply provider category. A disagreement larger than the greater of 0.012 or the sum of the two uncertainty estimates yields **unknown**, not an average. Proposed designs and unverified as-builts are ineligible. Missing or rejected evidence is distinct from a measured zero slope.
 
 ## Geometry, structures and transitions

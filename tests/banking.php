@@ -46,6 +46,17 @@
     check(!\SweepLine\BeamLidar::coverage($geometry,['lon'=>-100.,'lat'=>40.])&&\SweepLine\BeamLidar::coverage($geometry,['lon'=>-100.5,'lat'=>40.]),'Real survey footprint holes prevent bounding-box-only acquisition');
     $opposite=$sections;foreach($opposite as $i=>&$s)if($i%2)$s['evidence'][0]['slope']=-.06;unset($s);$alternating=\SweepLine\BeamBanking::apply($road,$profiles,$opposite,[0,0,256,256]);$signs=true;
     foreach($alternating['profiles'] as $p)if(isset($p['cross_grade'])&&$p['cross_grade']*$p['banking_observed_ratio']<0)$signs=false;check($signs,'Transition smoothing never reverses an observed banking sign');
+    $narrow=[];for($u=-7.;$u<=7.;$u+=.5)foreach([-.35,-.3,.3,.35] as $v)$narrow[]=[$u,$v,100+.03*$u+.06*$v];
+    $singular=\SweepLine\BeamBankFit::estimate($narrow,8.,['id'=>'offline:narrow','vertical_units'=>'metres','collected_end'=>'2025-01-01']);
+    check($singular['status']==='rejected'&&in_array('alignment_probe_failed',$singular['reasons'],true)&&$singular['alignment_sensitivity_ratio']===null&&$singular['uncertainty_ratio']===null,'Singular shifted alignment fit retains explicit unknown measurements instead of infinity');
+    $decision=\SweepLine\BeamBanking::choose([$singular]);
+    check($decision['winner']===null&&json_decode(json_encode($decision,JSON_THROW_ON_ERROR),true)['rejections'][0]['uncertainty_ratio']===null,'Rejected narrow-coverage evidence remains JSON serializable through shared selection');
+    $nonfinite=$fit;$nonfinite['uncertainty_ratio']=INF;$nonfinite['slope']=NAN;$safe=\SweepLine\BeamBanking::choose([$nonfinite]);
+    check($safe['winner']===null&&json_decode(json_encode($safe,JSON_THROW_ON_ERROR),true)['rejections'][0]['slope']===null,'Non-finite shared-contract metrics are rejected and recorded as unavailable');
+    $log=new \SweepLine\BeamBuildLog();$report=['banking'=>['decision'=>$decision]];$path=tempnam(sys_get_temp_dir(),'sl-bank-json-');
+    try{$log->write($path,[],$report,[],[]);$text=file_get_contents($path);$parsed=json_decode(substr($text,strpos($text,'{')),true,512,JSON_THROW_ON_ERROR);
+        check($parsed['analysis_and_rejections']==$report&&str_contains($log->render([],$report,[],[]),'alignment_probe_failed'),'Streaming and in-memory build logs preserve singular-fit rejection without aborting export');
+    }finally{unlink($path);}
     $limitedSection=$sections[0];$limitedSection['evidence']=[];$limitedSection['acquisition_issues']=[['code'=>'acquisition_limited','reason_code'=>'request_budget']];
     $rejected=$fit;$rejected['status']='rejected';$rejected['reasons']=['unverified_vertical_units','unknown_collection_date','crowned_cross_section_not_representable'];
     $badSection=$sections[1];$badSection['evidence']=[$rejected];
