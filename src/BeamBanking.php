@@ -5,11 +5,31 @@ namespace SweepLine;
 /** Export-local evidence comparison and conservative application of planar banking. */
 final class BeamBanking
 {
-    public static function summary(array $report): string
+    /** Compact, distinct explanations; one unknown section can have several limitations. */
+    public static function details(array $report): array
+    {
+        $acquisition=$report['acquisition']??[];$limited=in_array($acquisition['status']??'',['limited','unavailable'],true);$metadata=false;$counts=['acquisition_limited'=>0,'metadata_unverified'=>0,'crown_unsupported'=>0];
+        foreach($acquisition['projects']??[] as $p)if(empty($p['source']['vertical_units'])||(($p['status']??'')!=='analyzed'&&!isset($p['source']['collected_end'])))$metadata=true;
+        foreach($report['tracks']??[] as $track)foreach($track['sections']??[] as $s){
+            if(($s['status']??'')==='accepted')continue;
+            $flags=[];foreach($s['acquisition_issues']??[] as $issue)if(($issue['code']??'')==='acquisition_limited'){$flags['acquisition_limited']=true;$limited=true;}
+            foreach($s['rejections']??[] as $e)foreach($e['reasons']??[] as $reason){
+                if(in_array($reason,['unverified_vertical_units','unknown_collection_date','missing_source_provenance'],true)){$flags['metadata_unverified']=true;$metadata=true;}
+                if($reason==='crowned_cross_section_not_representable')$flags['crown_unsupported']=true;
+            }
+            foreach($flags as $code=>$_)$counts[$code]++;
+        }
+        $out=[];
+        if($limited)$out[]=['code'=>'acquisition_limited','label'=>'Acquisition limited','sections'=>$counts['acquisition_limited'],'message'=>'Some LiDAR acquisition or analysis could not finish within the resource limits, or the provider was unavailable. Completed batches were retained; incomplete batches did not supply banking.'];
+        if($metadata)$out[]=['code'=>'metadata_unverified','label'=>'Metadata unverified','sections'=>$counts['metadata_unverified'],'message'=>'Collection dates or vertical units could not be verified consistently for some evidence. That evidence was not used; this does not establish that the measured road surface is poor.'];
+        if($counts['crown_unsupported'])$out[]=['code'=>'crown_unsupported','label'=>'Crown unsupported','sections'=>$counts['crown_unsupported'],'message'=>$counts['crown_unsupported'].' unknown sections have a substantial road crown that the current single-plane road mesh cannot reproduce. Those sections retain their existing cross section.'];
+        return $out;
+    }
+    public static function summary(array $report,?array $details=null): string
     {
         $selected=(int)($report['selected_sections']??0);$total=(int)($report['total_sections']??0);$nodes=(int)($report['applied_nodes']??0);
         if(($report['acquisition']['status']??'')==='disabled')return 'Banking is disabled; existing cross sections retained.';
-        if(!$nodes)return 'Banking: no trustworthy applicable evidence; existing cross sections retained. See build.log for coverage and rejection reasons.';
+        if(!$nodes){$labels=array_column($details??self::details($report),'label');return 'Banking not applied: '.($labels?strtolower(implode('; ',$labels)):'no accepted applicable evidence').'. Existing cross sections retained.';}
         return 'Banking: '.$selected.' of '.$total.' sections have accepted evidence; '.$nodes.' road nodes use bounded banking transitions. Remaining sections retain their existing cross section.';
     }
     /** Imagery is an exclusion check, never a cross-slope source or proof of asphalt. */
@@ -62,7 +82,8 @@ final class BeamBanking
         foreach($sections as $s){
             $decision=self::choose($s['evidence']??[],$c);if(!empty($s['excluded'])){$decision['status']='unknown';$decision['reason']=$s['excluded'];$decision['winner']=null;}$decision['station_m']=$s['station_m'];$decision['point']=$s['point'];
             $record=$decision;if($record['winner'])$record['evidence']=array_values(array_filter($record['evidence'],static fn($e)=>$e['source']['id']!==$record['winner']['source']['id']));
-            if(isset($s['imagery']))$record['imagery']=$s['imagery'];$decisions[]=$record;
+            if(isset($s['imagery']))$record['imagery']=$s['imagery'];
+            if(isset($s['acquisition_issues']))$record['acquisition_issues']=$s['acquisition_issues'];$decisions[]=$record;
             if($decision['status']==='accepted')$selected++;
             $samples[]=$s+['decision'=>$decision];
         }

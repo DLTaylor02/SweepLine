@@ -38,8 +38,15 @@ with tempfile.TemporaryDirectory(prefix='sl-lidar-decoder-') as tmp:
     assert result['total_suitable_points'] == good_count
     assert len(result['samples']) == good_count
     assert max(abs(z - (100 + .12*u + .06*v)) for u, v, z, strip in result['samples']) < .0011
+    # A neighboring carriageway/hairpin outside this batch still competes for points.
+    neighbor = dict(manifest['sections'][0], id=1)
+    manifest['assignment_sections'] = manifest['sections'] + [neighbor]
+    config.write_text(json.dumps(manifest))
+    subprocess.run([sys.executable, str(root / 'bin/lidar-decode.py'), str(config), str(output)], check=True, timeout=20, capture_output=True)
+    assert json.loads(output.read_text())['total_suitable_points'] == 0
+    del manifest['assignment_sections']
     manifest['max_points'] = 1
     config.write_text(json.dumps(manifest))
     failure = subprocess.run([sys.executable, str(root / 'bin/lidar-decode.py'), str(config), str(output)], capture_output=True, timeout=20)
     assert failure.returncode != 0 and b'point budget' in failure.stderr
-print('PASS native LAZ decoder: exact slopes, unsuitable returns and point budget')
+print('PASS native LAZ decoder: exact slopes, unsuitable returns, cross-batch ambiguity and point budget')

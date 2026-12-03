@@ -35,7 +35,9 @@
     const notices=node('details');notices.className='beam-notices';notices.hidden=true;
     const noticeTitle=node('summary','Export notices'),noticeBody=node('p');notices.append(noticeTitle,noticeBody);
     const diagnostic=node('a','Download diagnostic ZIP');diagnostic.hidden=true;diagnostic.className='beam-diagnostic';diagnostic.setAttribute('download','');
-    section.append(spinner,status,cancel,progress,notices,diagnostic);container.append(action,section);
+    const banking=node('details');banking.className='beam-notices';banking.hidden=true;
+    const bankingTitle=node('summary','Banking details'),bankingBody=node('p');banking.append(bankingTitle,bankingBody);
+    section.append(spinner,status,cancel,progress,notices,diagnostic,banking);container.append(action,section);
     const user=window.SweepLineAccount?.user?.id;
     const baseStorageKey='sweepline:beamng:'+user+':'+(road.geometry_key||road.id)+':'+(context.orientation||'forward')+':'+(context.preferredName||road.name||'');
     const storageKey=baseStorageKey+':stock',noticeKey=storageKey+':notice';
@@ -66,6 +68,9 @@
       if(busy&&Number.isInteger(job.queue_position)&&Number.isInteger(job.queue_total))status.textContent=(job.status==='queued'?'In queue ':'Processing ')+job.queue_position+' of '+job.queue_total+(job.status==='running'&&job.progress?' · '+job.progress:'');
       if(failed&&job.progress)status.textContent+=' Last activity: '+job.progress;
       if(ready&&job.banking_summary)status.textContent+=' '+job.banking_summary;
+      const bankingDetails=Array.isArray(job.banking_details)?job.banking_details.filter(d=>d&&typeof d.label==='string'&&typeof d.message==='string'):[];
+      banking.hidden=!ready||!bankingDetails.length;bankingTitle.textContent='Banking details ('+bankingDetails.length+')';
+      bankingBody.textContent=bankingDetails.map(d=>d.label+': '+d.message).join('\n\n');
       if(busy&&job.cancel_requested)status.textContent='Cancellation requested. Last activity: '+(job.progress||steps[stage]);
       const warnings=typeof job.warning==='string'?[...new Set(job.warning.trim().split(/(?<=[.!?])\s+/).filter(Boolean))]:[];
       notices.hidden=failed||warnings.length===0;noticeTitle.textContent='Export notices ('+warnings.length+')';noticeBody.textContent=warnings.join('\n');

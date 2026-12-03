@@ -46,4 +46,14 @@
     check(!\SweepLine\BeamLidar::coverage($geometry,['lon'=>-100.,'lat'=>40.])&&\SweepLine\BeamLidar::coverage($geometry,['lon'=>-100.5,'lat'=>40.]),'Real survey footprint holes prevent bounding-box-only acquisition');
     $opposite=$sections;foreach($opposite as $i=>&$s)if($i%2)$s['evidence'][0]['slope']=-.06;unset($s);$alternating=\SweepLine\BeamBanking::apply($road,$profiles,$opposite,[0,0,256,256]);$signs=true;
     foreach($alternating['profiles'] as $p)if(isset($p['cross_grade'])&&$p['cross_grade']*$p['banking_observed_ratio']<0)$signs=false;check($signs,'Transition smoothing never reverses an observed banking sign');
+    $limitedSection=$sections[0];$limitedSection['evidence']=[];$limitedSection['acquisition_issues']=[['code'=>'acquisition_limited','reason_code'=>'request_budget']];
+    $rejected=$fit;$rejected['status']='rejected';$rejected['reasons']=['unverified_vertical_units','unknown_collection_date','crowned_cross_section_not_representable'];
+    $badSection=$sections[1];$badSection['evidence']=[$rejected];
+    $diagnosed=\SweepLine\BeamBanking::apply($road,$profiles,[$limitedSection,$badSection],[0,0,256,256]);
+    $report=['applied_nodes'=>0,'acquisition'=>['status'=>'limited'],'tracks'=>['primary'=>$diagnosed['report']]];
+    $details=\SweepLine\BeamBanking::details($report);
+    check(array_column($details,'code')===['acquisition_limited','metadata_unverified','crown_unsupported']&&array_column($details,'sections')===[1,1,1],'Banking report separates acquisition, metadata and crown without counting duplicate observations');
+    check(str_contains(\SweepLine\BeamBanking::summary($report),'acquisition limited; metadata unverified; crown unsupported'),'Unknown banking summary explains causes instead of implying the survey was inaccurate');
+    $acceptedReport=['applied_nodes'=>1,'selected_sections'=>1,'total_sections'=>1,'tracks'=>['primary'=>['sections'=>[['status'=>'accepted','rejections'=>[$rejected]]]]]];
+    check(\SweepLine\BeamBanking::details($acceptedReport)===[],'Rejected alternative evidence does not label an accepted section as crown unsupported');
 })();

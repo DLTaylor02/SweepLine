@@ -22,11 +22,16 @@ def run(manifest_path, output_path):
     import numpy as np
     manifest = json.loads(Path(manifest_path).read_text(encoding='utf-8'))
     sections = manifest['sections']
+    assignment = manifest.get('assignment_sections', sections)
     limit = int(manifest['sample_limit'])
-    if not 1 <= len(sections) <= 3000 or not 48 <= limit <= 1024:
+    if not 1 <= len(sections) <= 3000 or not len(sections) <= len(assignment) <= 3000 or not 48 <= limit <= 1024:
         raise ValueError('Invalid LiDAR sampling bounds')
+    active = {s['id']: idx for idx, s in enumerate(sections)}
+    context = {s['id']: s for s in assignment}
+    if len(active) != len(sections) or len(context) != len(assignment) or any(context.get(s['id']) != s for s in sections):
+        raise ValueError('Invalid LiDAR assignment context')
     grid = {}
-    for idx, section in enumerate(sections):
+    for idx, section in enumerate(assignment):
         radius = (section['half_length_m'] + section['half_width_m'] + 1) / section['scale']
         for x in range(math.floor((section['mx'] - radius) / 64), math.floor((section['mx'] + radius) / 64) + 1):
             for y in range(math.floor((section['my'] - radius) / 64), math.floor((section['my'] + radius) / 64) + 1):
@@ -71,7 +76,7 @@ def run(manifest_path, output_path):
                     x, y, z = float(xs[p]), float(ys[p]), float(zs[p])
                     choices = []
                     for idx in grid.get((math.floor(x / 64), math.floor(y / 64)), []):
-                        s = sections[idx]
+                        s = assignment[idx]
                         dx, dy = (x - s['mx']) * s['scale'], (y - s['my']) * s['scale']
                         along = dx * s['tx'] + dy * s['ty']
                         across = dx * s['ty'] - dy * s['tx']
@@ -84,6 +89,11 @@ def run(manifest_path, output_path):
                     if len(choices) > 1 and choices[1][0] - choices[0][0] < .5:
                         continue
                     _, idx, along, across = choices[0]
+                    # Other batches remain in the nearest-road/ambiguity test. Batching
+                    # must never steal samples from a neighboring carriageway or hairpin.
+                    idx = active.get(assignment[idx]['id'])
+                    if idx is None:
+                        continue
                     seen[idx] += 1
                     if adjusted and gps_values is not None:
                         gps = float(gps_values[p])

@@ -119,6 +119,7 @@ final class BeamMap
         }unset($track);
         foreach($banking['tracks'] as $t)foreach(['applied_nodes','selected_sections','total_sections'] as $field)$banking[$field]+=$t[$field];
         if($banking['applied_nodes']){$banking['status']='applied';$banking['reason']=null;}
+        $banking['issues']=BeamBanking::details($banking);
         $banking['context_roads']='Ramp and cross-road banking is unknown in this vertical slice; existing connected-junction grading is retained.';
         if(isset($plan['banking_data']))$plan['banking_data']=['acquisition'=>$banking['acquisition'],'section_count'=>$banking['total_sections'],'evidence_location'=>'banking.tracks in the report retains per-section evidence and decisions'];
         unset($bankSections,$bankAnchors);

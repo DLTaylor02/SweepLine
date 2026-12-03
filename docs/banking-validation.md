@@ -35,3 +35,22 @@ The installed BeamNG v0.40.5 level files are inspected read-only for the existin
 **In-game banked-road handling has not been verified in this development session.** Generate a fresh export and review handling, terrain contact, paint, orientation and spawn clearance in BeamNG. Existing downloaded maps remain unchanged.
 
 Completed locally: 1,817 offline PHP checks with zero failures; 200 main-interface, 39 BeamNG-interface and 8 region-interface checks; native compressed-LAZ filtering/budget tests; PHP/shell syntax and installer-hook safeguards. No actual Debian host installation or PostgreSQL/PostGIS integration run was performed in this session. The projection integration checks and native decoder CI step are included for the documented server/CI environment.
+
+## Batched acquisition verification, v0.198.0
+
+On 2026-12-02, the two supplied v0.197.0 archives were inspected read-only. The Frenchman Lake archive recorded accepted evidence for 189 of 355 sections. The Mount Rose archive recorded zero accepted sections: the Reno–Carson survey stopped at the combined node/point planning guard, and the fallback survey's collection dates/vertical units were unverified. These are acquisition/provenance outcomes, not a finding that the main survey's pavement was inaccurate. The user reported that the Frenchman Lake banking behaved as intended in-game; this is separate from an independent field measurement or calibrated-accuracy validation.
+
+A live exact-name USGS query verified the fallback work unit `CA_NoCAL_Wildfires_B1_2018`: collection 2018-07-14 through 2018-08-20, quality level 2, vertical CRS EPSG:5703. The original geographic query did not return that work unit. The similarly named `CA_NoCAL_Wildfires_PlumasNF_B1_2018` has different dates and quality level and must not supply its metadata. Captured provider records are in `tests/fixtures/lidar-workunit-index.json`; production uses generic exact work-unit lookup, not a location-specific alias.
+
+A subsequent live diagnostic used the supplied Mount Rose snapped geometry, 799 road-derived stations approximately 20 m apart and the recorded 8 m pavement width. It ran the real production acquisition/decoder/fit/selection path with the standard 600-second, 256-MiB and 1,200-request allowances:
+
+| Survey | Complete batches | Sections assessed | Unique LAZ nodes | Individually accepted observations |
+| --- | ---: | ---: | ---: | ---: |
+| `USGS_LPC_CA_NoCAL_Wildfires_B1_2018` | 4 | 202 | 78 | 41 |
+| `USGS_LPC_NV_Reno_Carson_QL1_2017_LAS_2018` | 13 | 799 | 729 | 218 |
+
+Both surveys completed at full corridor resolution. Total acquisition was 243,404,495 bytes in 831 requests, taking 410.12 seconds on the development machine. The Reno–Carson survey exceeded the former 512-node survey cap while every individual batch remained bounded. Exact work-unit lookup recovered the fallback metadata. Selection accepted **228 distinct sections**, with **571 unknown**; overlapping surveys are not counted as additional road sections. Most remaining exclusions involved substantial crown, with sparse coverage, quality and strip-agreement failures also recorded. No fit thresholds were weakened.
+
+This diagnostic validates acquisition and comparison, not a regenerated playable map or bank-angle accuracy. Stations/headings were derived from the supplied snapped geographic geometry; it did not rerun PostGIS projection, aerial exclusion or final protected-structure/junction/alignment checks. A normal export can apply fewer sections after those checks and transitions. No archive or game file was modified, and a fresh v0.198.0 export still requires in-game validation.
+
+Automated verification exercised 1,838 offline PHP checks, including generated-map regressions. The existing region-file cleanup test initially could not write its fixture under the workspace sandbox; its 16 checks passed when rerun with the required directory access. The updated acquisition suite's 25 checks also passed separately, alongside 200 main-interface and 41 BeamNG-interface checks and native compressed-LAZ cross-batch ambiguity/filter/budget checks. No Debian deployment or PostgreSQL/PostGIS integration run was performed for this patch.

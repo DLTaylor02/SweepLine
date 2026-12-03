@@ -1,0 +1,28 @@
+{
+  "note": "Public USGS metadata captured 2026-12-02. Test-only provider records, never production location-specific rules.",
+  "query": "https://index.nationalmap.gov/arcgis/rest/services/3DEPElevationIndex/MapServer/8/query?f=json&where=workunit%20LIKE%20%27%25NoCAL%25Wildfires%25B1%25%27&outFields=project,workunit,collect_start,collect_end,ql,vert_crs,metadata_link&returnGeometry=false",
+  "features": [
+    {
+      "attributes": {
+        "project": "CA_NoCAL_3DEP_Supp_Funding_2018_D18",
+        "workunit": "CA_NoCAL_Wildfires_PlumasNF_B1_2018",
+        "collect_start": 1512086400000,
+        "collect_end": 1524528000000,
+        "ql": "QL 1",
+        "vert_crs": "5703",
+        "metadata_link": "https://prd-tnm.s3.amazonaws.com/index.html?prefix=StagedProducts/Elevation/metadata/CA_NoCAL_3DEP_Supp_Funding_2018_D18/CA_NoCAL_Wildfires_PlumasNF_B1_2018"
+      }
+    },
+    {
+      "attributes": {
+        "project": "CA_NoCAL_3DEP_Supp_Funding_2018_D18",
+        "workunit": "CA_NoCAL_Wildfires_B1_2018",
+        "collect_start": 1531526400000,
+        "collect_end": 1534723200000,
+        "ql": "QL 2",
+        "vert_crs": "5703",
+        "metadata_link": "https://prd-tnm.s3.amazonaws.com/index.html?prefix=StagedProducts/Elevation/metadata/CA_NoCAL_3DEP_Supp_Funding_2018_D18/CA_NoCAL_Wildfires_B1_2018"
+      }
+    }
+  ]
+}
