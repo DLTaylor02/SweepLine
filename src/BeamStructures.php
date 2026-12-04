@@ -57,15 +57,19 @@ final class BeamStructures
         return [$start,$end];
     }
     /** Replace valley-floor samples only around bridge spans; ordinary road analysis is unchanged. */
-    public static function deckSamples(array $points,array $chain,array $heights,array $spans,BeamRaster $raster,string $context='Selected road'): array
+    public static function deckSamples(array $points,array $chain,array $heights,array $spans,BeamRaster $raster,string $context='Selected road',array $deckAnchors=[]): array
     {
         $context=substr(str_replace(["\r","\n"],' ',$context),0,160);
         foreach($spans as $number=>$span){
             $anchor=!empty($span["large"])?50:20;
-            $lo=max(0,$span["start_m"]-$anchor);$hi=min($chain[count($chain)-1],$span["end_m"]+$anchor);
-            $a=self::at($points,$lo);$b=self::at($points,$hi);$za=$raster->roadHeight(...$a);$zb=$raster->roadHeight(...$b);
+            $start=$deckAnchors[$number]['start']??null;$end=$deckAnchors[$number]['end']??null;
+            $lo=$start!==null?$span['start_m']:max(0,$span['start_m']-$anchor);
+            $hi=$end!==null?$span['end_m']:min($chain[count($chain)-1],$span['end_m']+$anchor);
+            $za=$start??$raster->roadHeight(...self::at($points,$lo));
+            $zb=$end??$raster->roadHeight(...self::at($points,$hi));
             $label=sprintf('%s: bridge %d of %d (%.0f ft long)', $context,$number+1,count($spans),($span["end_m"]-$span["start_m"])/0.3048);
-            if(abs($zb-$za)/max(1,$hi-$lo)>0.12)throw new \RuntimeException($label.": approach samples imply a grade above 12%; the deck estimate could not be validated.");
+            $grade=abs($zb-$za)/max(1,$hi-$lo);
+            if($grade>0.12)throw new \RuntimeException(sprintf('%s: elevation anchors imply a grade of %.1f%% over %.0f ft (12%% limit). The deck estimate could not be validated.',$label,100*$grade,($hi-$lo)/0.3048));
             $peak=-INF;$peakAt=0.;$clearance=-INF;$clearanceAt=0.;
             foreach($chain as $i=>$distance)if($distance>=$span["start_m"]&&$distance<=$span["end_m"]){
                 $z=$za+($zb-$za)*(($distance-$lo)/($hi-$lo));$ground=$raster->roadHeight(...$points[$i]);
@@ -84,7 +88,7 @@ final class BeamStructures
             $lift=$peak>0.15?$peak+0.05:0.;
             if($lift>0){
                 $ramp=min($span['start_m']-$lo,$hi-$span['end_m']);
-                if($ramp<=0||abs($zb-$za)/max(1,$hi-$lo)+1.5*$lift/$ramp>0.12)
+                if($ramp<=0||$grade+1.5*$lift/$ramp>0.12)
                     throw new \RuntimeException($label.': sampling correction would exceed the 12% approach-grade limit.');
                 $raster->provenance['bridge_profile_adjustments'][]=['context'=>$context,'bridge'=>$number+1,'peak_conflict_m'=>$peak,'tolerance_m'=>$tolerance,'deck_lift_m'=>$lift,'elevation_grid_m'=>$grid,'estimated'=>true];
             }

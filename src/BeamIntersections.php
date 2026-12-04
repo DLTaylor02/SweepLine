@@ -133,6 +133,7 @@ final class BeamIntersections
             if($best)$anchors[(string)$node]=['point'=>[$best['join']['x'],$best['join']['y'],$best['join']['z']],'surface'=>$best['surface']];
         }
         $out['main_surfaces']=$mainSurfaces;$out['external_junctions']=[];$out['network']=(bool)array_filter($data['branches']??[],static fn($b)=>!empty($b['network']));$out['graph']=$data['graph']??null;
+        $bridgeJunctions=$out['network']?BeamNetworkStructures::bridgeJunctions($data['branches'],$bounds,$raster,$progress):[];
         foreach($data['branches']??[] as $index=>$branch){
             $road=$primaryRoad;$profiles=$primaryProfiles;$parent=null;$external=null;$network=!empty($branch['network']);$spans=$bridges;
             if(isset($branch['parent_context_id'])&&isset($parents[$branch['parent_context_id']])){
@@ -183,7 +184,7 @@ final class BeamIntersections
             $finishOwner=$network?($anchors[$branch['end_node']]??null):null;
             if(isset($finishOwner['surface']))$connectedApproaches[]=$finishOwner['surface']['points'];
             elseif(isset($finishOwner['road_index']))$connectedApproaches[]=$out['roads'][$finishOwner['road_index']]['points'];
-            $structure=BeamNetworkStructures::sample($sampled,$branch,$data['branches']??[],$road,$bounds,$raster,$connectedApproaches);$raw=$structure['raw'];
+            $structure=BeamNetworkStructures::sample($sampled,$branch,$data['branches']??[],$road,$bounds,$raster,$connectedApproaches,$bridgeJunctions);$raw=$structure['raw'];
             $edgeProfiles=[];$mappedProfiles=[];
             if($network&&!empty($branch['source_parts'])){
                 $worldSampled=array_map(static fn($p)=>[$p[0]+$bounds[0],$p[1]+$bounds[1]],$sampled);
@@ -193,24 +194,33 @@ final class BeamIntersections
             $nodes=[];$branchProfiles=[];
             foreach($sampled as $i=>$p){
                 if($p[0]<0||$p[1]<0||$p[0]>=$raster->side||$p[1]>=$raster->side)break;
-                $sum=0.0;$weights=0.0;
-                $left=$i;while($left>0&&$chain[$i]-$chain[$left-1]<40)$left--;
-                for($j=$left;$j<count($sampled)&&$chain[$j]-$chain[$i]<40;$j++){
-                    if(abs($chain[$j]-$chain[$i])>=40)continue;
-                    $weight=exp(-0.5*(($chain[$j]-$chain[$i])/12)**2);$sum+=$raw[$j]*$weight;$weights+=$weight;
-                }
-                $z=$sum/$weights-$origin+BeamMap::ROAD_ELEVATION_OFFSET_M;
-                $near=self::nearest($p,$road,$profiles);$fade=min(1,$chain[$i]/30.48);$fade=$fade*$fade*(3-2*$fade);
-                $anchor=$join['z']+(($p[0]-$join['x'])*$join['dx']+($p[1]-$join['y'])*$join['dy'])*$join['grade'];
-                if($ramp)$anchor=$near['z'];
-                $z=$anchor*(1-$fade)+$z*$fade;
                 $nearMain=self::nearest($p,$road,$profiles);
+                $fixedDeck=isset($structure['fixed_deck_samples'][$i]);
+                if($fixedDeck){
+                    // Independent smoothing on each edge would pull the deck away from the shared junction.
+                    $z=$raw[$i]-$origin+BeamMap::ROAD_ELEVATION_OFFSET_M;
+                }else{
+                    $sum=0.0;$weights=0.0;
+                    $left=$i;while($left>0&&$chain[$i]-$chain[$left-1]<40)$left--;
+                    for($j=$left;$j<count($sampled)&&$chain[$j]-$chain[$i]<40;$j++){
+                        if(abs($chain[$j]-$chain[$i])>=40)continue;
+                        $weight=exp(-0.5*(($chain[$j]-$chain[$i])/12)**2);$sum+=$raw[$j]*$weight;$weights+=$weight;
+                    }
+                    $z=$sum/$weights-$origin+BeamMap::ROAD_ELEVATION_OFFSET_M;
+                    $fade=min(1,$chain[$i]/30.48);$fade=$fade*$fade*(3-2*$fade);
+                    $anchor=$join['z']+(($p[0]-$join['x'])*$join['dx']+($p[1]-$join['y'])*$join['dy'])*$join['grade'];
+                    if($ramp)$anchor=$nearMain['z'];
+                    $z=$anchor*(1-$fade)+$z*$fade;
+                }
                 if($i){$hx=$p[0]-$sampled[$i-1][0];$hy=$p[1]-$sampled[$i-1][1];$hl=hypot($hx,$hy)?:1;$across=abs(($hx*$nearMain['dx']+$hy*$nearMain['dy'])/$hl);
                     if(!$network&&$nearMain['distance']<$nearMain['half_width']+$profile['width_m']/2*$across+0.02)break;}
                 if($i&&abs($z-$nodes[$i-1][2])/max(0.01,$chain[$i]-$chain[$i-1])>0.35){
                     if(!$network)break;
+                    if($fixedDeck)throw new \RuntimeException('Interchange edge '.$branch['context_id'].' cannot join its estimated bridge deck to the adjacent road grade.');
                     $d=($chain[$i]-$chain[$i-1])*.35;$z=max($nodes[$i-1][2]-$d,min($nodes[$i-1][2]+$d,$z));
                 }
+                if($i===0&&$fixedDeck&&abs($z-$join['z'])>.001)
+                    throw new \RuntimeException('Interchange edge '.$branch['context_id'].' has conflicting road and bridge elevations at its start junction.');
                 $nodes[]=[$p[0],$p[1],$z];$branchProfiles[]=($edgeProfiles[$i]??$profile)+['unmarked'=>false];
             }
             if(count($nodes)<2){$out['skipped']++;continue;}
@@ -221,7 +231,11 @@ final class BeamIntersections
                 if(hypot($nodes[$last][0]-$target[0],$nodes[$last][1]-$target[1])>.25)throw new BeamInterchangeLimit('An interchange endpoint no longer reaches its shared OSM node.');
                 if(isset($endOwner['road_index']))$endOwner['surface']=['points'=>$out['roads'][$endOwner['road_index']]['points'],'profiles'=>$out['roads'][$endOwner['road_index']]['profiles']];
                 $delta=$target[2]-$nodes[$last][2];
-                foreach($nodes as $n=>&$v){$weight=max(0,1-($total-$chain[$n])/min(60,max(1,$total)));$weight=$weight*$weight*(3-2*$weight);$v[2]+=$delta*$weight;}unset($v);
+                if(isset($structure['fixed_deck_samples'][$last])){
+                    if(abs($delta)>.001)throw new \RuntimeException('Interchange edge '.$branch['context_id'].' has conflicting road and bridge elevations at its finish junction.');
+                }else{
+                    foreach($nodes as $n=>&$v){$weight=max(0,1-($total-$chain[$n])/min(60,max(1,$total)));$weight=$weight*$weight*(3-2*$weight);$v[2]+=$delta*$weight;}unset($v);
+                }
             }
             $parents[$branch['context_id']??'branch_'.$index]=count($out['roads']);
             if($ramp&&$trim>.001)$connector=array_map(static function($p)use($road,$profiles){$n=self::nearest($p,$road,$profiles);return [$p[0],$p[1],$n['z']];},BeamPlan::sample(self::clip($local,$trim)));

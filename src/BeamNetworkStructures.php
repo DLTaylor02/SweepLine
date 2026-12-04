@@ -5,6 +5,8 @@ namespace SweepLine;
 /** Apply the existing structure estimators to connected context edges. */
 final class BeamNetworkStructures
 {
+    private const APPROACH_M = 80.;
+
     public static function tagged(array $tags): bool
     {
         foreach(['bridge','tunnel'] as $key)if(!in_array(strtolower((string)($tags[$key]??'no')),['no','false','0',''],true))return true;
@@ -19,7 +21,7 @@ final class BeamNetworkStructures
     /** Walk real connected geometry for approach samples; never extend a tangent into unmapped ground. */
     private static function approach(array $point,array $toward,array $candidates): array
     {
-        $out=[$point];$remaining=80.;$seen=[];$direction=[$toward[0]-$point[0],$toward[1]-$point[1]];
+        $out=[$point];$remaining=self::APPROACH_M;$seen=[];$direction=[$toward[0]-$point[0],$toward[1]-$point[1]];
         for($hop=0;$hop<128&&$remaining>.001;$hop++){
             $best=null;
             foreach($candidates as $key=>$line){
@@ -46,7 +48,125 @@ final class BeamNetworkStructures
         }
         return $out;
     }
-    public static function sample(array $sampled,array $branch,array $all,array $parent,array $bounds,BeamRaster $raster,array $connectedRoads=[]): array
+
+    /** Estimate the deck of an OSM bridge split at shared interchange nodes. */
+    public static function bridgeJunctions(array $branches, array $bounds, BeamRaster $raster, callable $progress): array
+    {
+        $ways = [];
+        $ground = [];
+        foreach ($branches as $branch) {
+            if (empty($branch['network'])) continue;
+            $offset = 0;
+            foreach ($branch['source_parts'] ?? [] as $part) {
+                $last = $offset + count($part['points']) - 1;
+                $startNode = $branch['node_ids'][$offset] ?? null;
+                $endNode = $branch['node_ids'][$last] ?? null;
+                $offset = $last;
+                if ($startNode === null || $endNode === null || $startNode === $endNode) continue;
+                $points = array_map(static fn($p) => [$p[0] - $bounds[0], $p[1] - $bounds[1]], $part['points']);
+                $tags = $part['tags'] ?? [];
+                if (!self::tagged($tags)) {
+                    $ground[$startNode][] = ['node' => $endNode, 'points' => $points];
+                    $ground[$endNode][] = ['node' => $startNode, 'points' => array_reverse($points)];
+                } elseif (isset($part['osm_id']) && self::tagged(['bridge' => $tags['bridge'] ?? 'no'])) {
+                    if (!($part['source_aligned'] ?? true)) {
+                        [$startNode, $endNode] = [$endNode, $startNode];
+                        $points = array_reverse($points);
+                    }
+                    $ways[$part['osm_id']][] = ['start' => $startNode, 'end' => $endNode, 'points' => $points, 'tags' => $tags];
+                }
+            }
+        }
+
+        $anchors = [];
+        foreach ($ways as $way => $parts) {
+            if (count($parts) < 2) continue;
+            $progress(null);
+            $outgoing = [];
+            $incoming = [];
+            foreach ($parts as $part) {
+                $outgoing[$part['start']][] = $part;
+                $incoming[$part['end']][] = $part;
+            }
+            foreach ($outgoing as $start => $starts) {
+                if (isset($incoming[$start]) || count($starts) !== 1) continue;
+                $bridge = $starts[0]['points'];
+                $end = $starts[0]['end'];
+                $length = BeamRampNetwork::length($bridge);
+                $junctions = [];
+                while (count($outgoing[$end] ?? []) === 1 && count($incoming[$end]) === 1 && !isset($junctions[$end])) {
+                    $junctions[$end] = $length;
+                    $part = $outgoing[$end][0];
+                    array_push($bridge, ...array_slice($part['points'], 1));
+                    $length += BeamRampNetwork::length($part['points']);
+                    $end = $part['end'];
+                }
+                if (!$junctions || isset($outgoing[$end]) || count($incoming[$end]) !== 1) continue;
+                $before = self::groundApproach($start, $bridge, $ground);
+                $after = self::groundApproach($end, array_reverse($bridge), $ground);
+                $offset = BeamRampNetwork::length($before);
+                $large = $length > BeamStructures::SIMPLE_LENGTH_M;
+                $required = $large ? 50. : 25.;
+                if (min($offset, BeamRampNetwork::length($after)) + .001 < $required) continue;
+
+                $context = 'Interchange through bridge (OSM way '.$way.')';
+                $full = [...array_reverse(array_slice($before, 1)), ...$bridge, ...array_slice($after, 1)];
+                $spans = BeamStructures::spans($full, [['points' => $bridge, 'tags' => $starts[0]['tags']]], true, true);
+                $sampled = BeamPlan::sample($full, 2, .001);
+                $chain = [0.];
+                foreach ($sampled as $i => $point) {
+                    if ($i) $chain[] = $chain[$i - 1] + hypot($point[0] - $sampled[$i - 1][0], $point[1] - $sampled[$i - 1][1]);
+                }
+                $deck = BeamStructures::deckSamples($sampled, $chain, [], $spans, $raster, $context);
+                $i = 0;
+                foreach ($junctions as $node => $station) {
+                    while ($i < count($chain) - 1 && $chain[$i] < $station + $offset - .001) $i++;
+                    if (!isset($deck[$i]) || abs($chain[$i] - $station - $offset) > .001) continue;
+                    if (isset($anchors[$node]) && abs($deck[$i] - $anchors[$node]['elevation_m']) > .15) {
+                        throw new \RuntimeException($context.': conflicting estimated deck elevations at shared OSM node '.$node.'.');
+                    }
+                    $anchors[$node] ??= ['osm_way' => $way, 'elevation_m' => $deck[$i], 'large' => $large];
+                    $raster->provenance['bridge_junction_anchors'][$node] = $anchors[$node] + ['estimated' => true];
+                }
+            }
+        }
+        return $anchors;
+    }
+
+    /** Follow mapped land approaches from an abutment along shared OSM nodes. */
+    private static function groundApproach(int|string $node, array $bridge, array $ground): array
+    {
+        $point = $bridge[0];
+        $direction = [$point[0] - $bridge[1][0], $point[1] - $bridge[1][1]];
+        $approach = [$point];
+        $remaining = self::APPROACH_M;
+        $seen = [];
+        for ($hop = 0; $hop < 128 && $remaining > .001; $hop++) {
+            $seen[$node] = true;
+            $best = null;
+            $alignment = -INF;
+            foreach ($ground[$node] ?? [] as $arm) {
+                if (isset($seen[$arm['node']])) continue;
+                $next = $arm['points'][1];
+                $dx = $next[0] - $point[0];
+                $dy = $next[1] - $point[1];
+                $score = ($dx * $direction[0] + $dy * $direction[1]) / max(.001, hypot($dx, $dy) * hypot(...$direction));
+                if ($score > $alignment) { $best = $arm; $alignment = $score; }
+            }
+            if ($best === null) break;
+            $piece = BeamIntersections::clip($best['points'], $remaining);
+            if (!$piece) break;
+            array_push($approach, ...array_slice($piece, 1));
+            $remaining -= BeamRampNetwork::length($piece);
+            $node = $best['node'];
+            $point = end($piece);
+            $previous = $piece[count($piece) - 2];
+            $direction = [$point[0] - $previous[0], $point[1] - $previous[1]];
+        }
+        return $approach;
+    }
+
+    public static function sample(array $sampled,array $branch,array $all,array $parent,array $bounds,BeamRaster $raster,array $connectedRoads=[],array $bridgeJunctions=[]): array
     {
         $raw=array_map(static fn($p)=>$raster->roadHeight($p[0],$p[1]),$sampled);
         $sources=$branch['source_parts']??[];if(!array_filter($sources,static fn($s)=>self::tagged($s['tags']??[])))return ['raw'=>$raw,'bridges'=>[],'tunnels'=>[]];
@@ -71,27 +191,46 @@ final class BeamNetworkStructures
         $prefix=array_reverse(array_slice($before,1));$offset=BeamRampNetwork::length($before);
         $full=[...$prefix,...$sampled,...array_slice($after,1)];$chain=[0.];
         foreach($full as $i=>$p)if($i)$chain[]=$chain[$i-1]+hypot($p[0]-$full[$i-1][0],$p[1]-$full[$i-1][1]);
+        $edgeEnd=$chain[count($prefix)+count($sampled)-1];
         $localSources=[];foreach($sources as $s){$s['points']=array_map(static fn($p)=>[$p[0]-$bounds[0],$p[1]-$bounds[1]],$s['points']);$localSources[]=$s;}
+        $deckAnchors=[];$fixedDeckSamples=[];
         try{
             $bridges=BeamStructures::spans($full,$localSources,true,true);
-            foreach($bridges as $span){
+            foreach($bridges as $index=>&$span){
+                foreach(['start'=>$offset,'end'=>$edgeEnd] as $side=>$station){
+                    $anchor=$bridgeJunctions[$branch[$side.'_node']??'']??null;
+                    if($anchor!==null&&abs($span[$side.'_m']-$station)<.01){
+                        $span[$side.'_m']=$station;
+                        $deckAnchors[$index][$side]=$anchor['elevation_m'];
+                        $part=$side==='start'?$sources[0]:$sources[count($sources)-1];
+                        if($anchor['large']&&(string)$anchor['osm_way']===(string)($part['osm_id']??'')){
+                            $span['large']=true;
+                            $span['approach_m']=50;
+                        }
+                    }
+                }
                 $beforeAvailable=$span['start_m'];$afterAvailable=end($chain)-$span['end_m'];$required=$span['approach_m'];
-                if(min($beforeAvailable,$afterAvailable)+.001<$required){
+                if((!isset($deckAnchors[$index]['start'])&&$beforeAvailable+.001<$required)||(!isset($deckAnchors[$index]['end'])&&$afterAvailable+.001<$required)){
                     $ways=implode(',',array_column($sources,'osm_id'));
                     throw new \RuntimeException(sprintf('Bridge approach context has %.0f ft before and %.0f ft after the mapped span; %.0f ft is required at each end (OSM ways %s, %s). The interchange context is incomplete; this does not establish that your selected highway endpoints cut off the bridge.',
                         $beforeAvailable/.3048,$afterAvailable/.3048,$required/.3048,$ways?:'unknown',$branch['kind']??'network road'));
                 }
             }
+            unset($span);
             $tunnels=BeamTunnels::spans($full,$localSources);
             $heights=array_map(static fn($p)=>$raster->roadHeight($p[0],$p[1]),$full);
             $heights=BeamTunnels::samples($full,$chain,$heights,$tunnels,$raster);
-            $heights=BeamStructures::deckSamples($full,$chain,$heights,$bridges,$raster,'Interchange edge '.($branch['context_id']??$branch['osm_id']??'unknown'));
+            $heights=BeamStructures::deckSamples($full,$chain,$heights,$bridges,$raster,'Interchange edge '.($branch['context_id']??$branch['osm_id']??'unknown'),$deckAnchors);
+            foreach(array_keys($deckAnchors) as $index){
+                [$first,$last]=BeamStructures::indices($chain,$bridges[$index]);
+                for($i=max($first,count($prefix));$i<=min($last,count($prefix)+count($sampled)-1);$i++)$fixedDeckSamples[$i-count($prefix)]=true;
+            }
         }catch(\InvalidArgumentException|\RuntimeException $e){
             throw new \RuntimeException('Interchange structure '.($branch['context_id']??$branch['osm_id']??'unknown').': '.$e->getMessage(),0,$e);
         }
         $length=BeamRampNetwork::length($sampled);
         $shift=static function($spans)use($offset,$length){foreach($spans as &$s){$s['start_m']=max(0.,$s['start_m']-$offset);$s['end_m']=min($length,$s['end_m']-$offset);$s['length_m']=$s['end_m']-$s['start_m'];}unset($s);return array_values(array_filter($spans,static fn($s)=>$s['length_m']>.01));};
-        return ['raw'=>array_slice($heights,count($prefix),count($sampled)),'bridges'=>$shift($bridges),'tunnels'=>$shift($tunnels),'approach_before_m'=>$offset,'approach_after_m'=>BeamRampNetwork::length($after)];
+        return ['raw'=>array_slice($heights,count($prefix),count($sampled)),'bridges'=>$shift($bridges),'tunnels'=>$shift($tunnels),'approach_before_m'=>$offset,'approach_after_m'=>BeamRampNetwork::length($after),'fixed_deck_samples'=>$fixedDeckSamples];
     }
     public static function tracks(array $prepared): array
     {

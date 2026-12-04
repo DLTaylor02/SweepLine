@@ -22,6 +22,14 @@ use SweepLine\{BeamRaster,BeamStructures};
         try{BeamStructures::deckSamples($points,$chain,array_fill(0,9,100.),$span,$raster($side,$bump,$grade));check(false,'Unsafe bridge estimate rejected');}
         catch(RuntimeException $error){check(true,'Substantial conflicts, grade and clearance limits remain enforced');}
     }
+    foreach ([[0., 130., '12% limit'], [1., 100., 'above the approach-based deck']] as [$bump, $end, $reason]) {
+        try {
+            BeamStructures::deckSamples($points, $chain, array_fill(0, 9, 100.), $span, $raster(1280., $bump), 'Interchange edge', [['start' => 100., 'end' => $end]]);
+            check(false, 'A shared deck anchor must pass bridge validation');
+        } catch (RuntimeException $error) {
+            check(str_contains($error->getMessage(), $reason), 'Shared deck anchors retain the grade and terrain clearance checks');
+        }
+    }
     $sources=[];for($i=0;$i<17;$i++)$sources[]=['points'=>[[100+$i*150,0],[120+$i*150,0]],'tags'=>['bridge'=>'yes']];
     check(count(BeamStructures::spans([[0,0],[3000,0]],$sources,true))===17,'More than sixteen individually valid bridges are accepted without a count or aggregate-length budget');
 })();
