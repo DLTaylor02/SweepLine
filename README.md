@@ -6,6 +6,8 @@
 
 SweepLine is a self-hosted road discovery tool for automotive enthusiasts. Find and compare continuous driving roads near a US ZIP code, or select your own stretch on an interactive map.
 
+Your next favorite road might be hiding in plain sight. Read [the SweepLine story on 775Drive](https://www.775drive.com/2026/11/sweepline-road-discovery.html).
+
 ## Install
 
 On Debian based linux distro run the following commands.
