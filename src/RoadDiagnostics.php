@@ -33,6 +33,7 @@ final class RoadDiagnostics
     public static function selectionReasons(array $road,array $trace): array {
         if($road['returned'])return ['Included in the returned road results. Source metrics below describe the original candidate.'];
         $id=(int)$road['id'];$group=$trace['groups'][$id]??null;
+        if(isset($trace['rejected'][$id]))return array_map(static fn($reason)=>'Before overlap consolidation: '.$reason,$trace['rejected'][$id]);
         if($group){
             $label='After combining overlapping candidates into “'.$group['name'].'” (#'.$group['id'].'): ';
             if($group['reasons'])return array_map(static fn($reason)=>$label.$reason,$group['reasons']);
@@ -79,6 +80,7 @@ final class RoadDiagnostics
         $trace=[];
         $search=$api->search($p,$progress,static function(string $event,array $data)use(&$trace):void{
             if($event==='group'){foreach($data['members'] as $id)$trace['groups'][$id]=$data;}
+            elseif($event==='candidate_filter')$trace['rejected'][$data['id']]=$data['reasons'];
             else $trace[$event]=$data;
         });$visible=[];$combined=[];
         foreach($search['results'] as $result)foreach($result['member_ids']??[$result['id']] as $member){$visible[]=(int)$member;$combined[(int)$member]=$result['id'];}
@@ -94,6 +96,7 @@ final class RoadDiagnostics
             $road['combined_metrics']=$trace['groups'][(int)$road['id']]['metrics']??null;
             $road['reasons']=self::selectionReasons($road,$trace);
             if($road['returned'])$road['selection_status']='returned';
+            elseif(isset($trace['rejected'][(int)$road['id']]))$road['selection_status']='candidate_filter';
             elseif(isset($trace['groups'][(int)$road['id']]))$road['selection_status']=$trace['groups'][(int)$road['id']]['reasons']?'combined_filter':'ranking_limit';
             else $road['selection_status']=$road['profile_score']===null?'missing_score':'candidate_limit';
         }

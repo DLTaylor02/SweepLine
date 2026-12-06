@@ -59,7 +59,13 @@ final class Api
         }
         $service=new RoadConsolidator($this->db);$results=[];
         $progress('Grouping overlapping road geometry');
-        $groups=RoadOverlap::groups(array_map([$this,'decode'],$rows));
+        $eligible=[];
+        foreach($rows as $row){
+            $road=$this->decode($row);$reasons=RoadDiagnostics::reasons($road,$p);
+            if(!$reasons)$eligible[]=$road;
+            elseif($trace)$trace('candidate_filter',['id'=>$road['id'],'reasons'=>$reasons]);
+        }
+        $groups=RoadOverlap::groups($eligible);
         $stage='Combining and scoring '.count($groups).' road groups';
         foreach($groups as $group) {
             $progress($stage);
@@ -76,7 +82,7 @@ final class Api
         $coverage=$this->db->prepare('WITH target AS (SELECT ST_Buffer(ST_SetSRID(ST_MakePoint(?,?),4326)::geography,?)::geometry AS geom) SELECT COALESCE(ST_Covers(ST_UnaryUnion(ST_Collect(coverage)),(SELECT geom FROM target)),false) FROM regions WHERE active_job_id IS NOT NULL AND coverage && (SELECT geom FROM target)');
         $coverage->execute([$zip['lon'],$zip['lat'],$p['radius_miles']*1609.344]);
         return ['center'=>$zip,'parameters'=>$p,'results'=>$results,'truncated'=>$truncated,'full_radius_covered'=>(bool)$coverage->fetchColumn(),
-            'notes'=>['Overlapping unbranched geometry is combined before filters; up to 600 source candidates and 200,000 geometry points are analyzed.','Candidates intersect the radius; metrics describe the entire stretch.','Stop counts are mapped lower bounds; the filter includes uncertain controls.','OSM may omit stops, closures, surfaces and speed limits. Verify conditions before driving.']];
+            'notes'=>['Source candidates must pass the filters before overlap consolidation; combined results are checked again. Up to 600 source candidates and 200,000 geometry points are analyzed.','Candidates intersect the radius; metrics describe the entire stretch.','Stop counts are mapped lower bounds; the filter includes uncertain controls.','OSM may omit stops, closures, surfaces and speed limits. Verify conditions before driving.']];
     }
     public function detail(int $id,string $profile,array $memberIds=[]): array
     {

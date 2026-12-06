@@ -6,12 +6,17 @@ final class ConsolidationControlStatement extends PDOStatement {
     public function execute(?array $params=null):bool{$this->at=0;return true;}
     public function fetch(int $mode=PDO::FETCH_DEFAULT,int $orientation=PDO::FETCH_ORI_NEXT,int $offset=0):mixed{return $this->rows[$this->at++]??false;}
     public function fetchColumn(int $column=0):mixed{return $this->column;}
+    public function fetchAll(int $mode=PDO::FETCH_DEFAULT,mixed ...$args):array{return $this->rows;}
 }
 final class ConsolidationControlDatabase extends PDO {
     public array $queries=[];
-    public function __construct(public array $nodes){}
+    public function __construct(public array $nodes,public array $candidates=[]){}
     public function prepare(string $query,array $options=[]):PDOStatement|false{
         $this->queries[]=$query;
+        if(str_contains($query,'SELECT zip,place,state'))return new ConsolidationControlStatement([['zip'=>'12345','lon'=>-100.,'lat'=>40.]]);
+        if(str_contains($query,'ST_NPoints(c.geom'))return new ConsolidationControlStatement(array_map(static fn($r)=>['id'=>$r['id'],'point_count'=>count(json_decode($r['geometry'],true)['coordinates'])],$this->candidates));
+        if(str_contains($query,'SELECT c.*,s.score'))return new ConsolidationControlStatement($this->candidates);
+        if(str_contains($query,'WITH target AS'))return new ConsolidationControlStatement([],true);
         if(str_contains($query,'SELECT DISTINCT n.job_id'))return new ConsolidationControlStatement($this->nodes);
         if(str_contains($query,'SELECT md5'))return new ConsolidationControlStatement([],'fixture-geometry-key');
         return new ConsolidationControlStatement();
@@ -39,4 +44,19 @@ final class ConsolidationControlDatabase extends PDO {
     check($controlled['mandatory_stops']===2&&$controlled['uncertain_controls']===0,'Real on-road controls remain counted once despite overlapping source copies');
     $why=\SweepLine\RoadDiagnostics::reasons($controlled,$p);
     check(count($why)===1&&str_contains($why[0],'2 stops + 0 uncertain; maximum 1'),'Stop rejection reports actual combined counts and requested limit');
+    $extension=[...$points,[-99.75,40.]];
+    $long=array_replace($member,['id'=>3,'mandatory_stops'=>1,'uncertain_controls'=>3,'length_m'=>\SweepLine\Geometry::length($extension),'geometry'=>['type'=>'LineString','coordinates'=>$extension]]);
+    $encode=static function($r):array{
+        $r+=['metrics'=>\SweepLine\Geometry::metrics($r['geometry']['coordinates']),'score'=>80.,'confidence'=>.9,'dimensions'=>[],'alternate_names'=>[]];
+        foreach(['geometry','metrics','dimensions','alternate_names'] as $key)$r[$key]=json_encode($r[$key],JSON_THROW_ON_ERROR);
+        return $r;
+    };
+    $db=new ConsolidationControlDatabase([],array_map($encode,[$long,$member,$other]));$trace=[];
+    $found=(new \SweepLine\Api($db))->search(['zip'=>'12345','profile'=>'open','min_length_miles'=>5,'max_stops'=>1],null,static function($event,$data)use(&$trace){$trace[$event][]=$data;})['results'];
+    check(count($found)===1&&$found[0]['member_ids']===[1,2]&&abs($found[0]['length_m']-$member['length_m'])<1,'Real API filters controlled extensions before grouping and retains one qualifying core result with aliases');
+    check(($trace['candidate_filter'][0]['id']??null)===3&&count($trace['group'][0]['members'])===2,'API trace separates source exclusions from actual consolidated members');
+    $onlyShort=(new \SweepLine\Api($db))->search(['zip'=>'12345','profile'=>'open','min_length_miles'=>25,'max_stops'=>10]);
+    check($onlyShort['results']===[],'Individually short candidates cannot be combined to bypass minimum length');
+    $db=new ConsolidationControlDatabase($rows,array_map($encode,[$member,$other]));
+    check((new \SweepLine\Api($db))->search(['zip'=>'12345','profile'=>'open','max_stops'=>1])['results']===[],'Combined result is checked again against actual mapped controls');
 })();

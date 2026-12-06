@@ -4,6 +4,8 @@ Every commit is a release. Versions are maintained explicitly in VERSION; there 
 
 ## Commit release notes
 
+- **0.199.3:** Restore candidate eligibility checks before overlap consolidation, retaining the final combined-result check. An ineligible overlapping extension can no longer hide a qualifying shorter road. Preserve contained-alias deduplication and existing search bounds without adding a recovery pass. Missing-road diagnostics distinguish pre-consolidation exclusions from combined-result failures. Add API selection regressions; individually ineligible pieces no longer combine to meet filters, matching the earlier selection behavior.
+
 - **0.199.2:** Stop counting unmatched geometry vertices as uncertain traffic controls when consolidating overlapping roads. Retain node-association gaps separately and reduce the control confidence contribution instead; preserve mapped-stop filtering and deduplication. Version combination-cache keys so previous artificial counts are recomputed. Show original and combined road metrics separately in missing-road diagnostics, including actual stop counts and filter limit. Add consolidation and diagnostic regressions; saved historical snapshots remain unchanged.
 
 - **0.199.1** fixes BeamNG exports where a ramp joins a through bridge at a shared OpenStreetMap node. The exporter estimates the full through deck from mapped land approaches and uses its junction elevation to anchor the connected bridge spans. It checks grade and terrain clearance and records the shared elevation in the build log.

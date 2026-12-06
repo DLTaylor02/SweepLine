@@ -16,4 +16,6 @@
     check(str_contains($why[0],'Included'),'Returned source candidates are not reported as excluded');
     $why=\SweepLine\RoadDiagnostics::selectionReasons($road,['planned'=>[7]]);
     check(str_contains($why[0],'no continuous geometry group'),'Unaccounted geometry is explicit instead of claiming eligibility');
+    $why=\SweepLine\RoadDiagnostics::selectionReasons($road,['planned'=>[7],'rejected'=>[7=>['Mapped stops plus uncertain controls exceed the limit (1 stops + 3 uncertain; maximum 1).']]]);
+    check(str_starts_with($why[0],'Before overlap consolidation:')&&str_contains($why[0],'1 stops + 3 uncertain'),'Diagnosis reports the actual source filter failure before consolidation');
 })();
