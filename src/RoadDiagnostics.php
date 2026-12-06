@@ -17,7 +17,7 @@ final class RoadDiagnostics
             $values=array_map(static fn($v)=>$v===null || $v===''?'missing':$v,$road['surface_values']??[]);
             if($values) {$out[]='Surface tags: '.implode(', ',$values).'.';}
         }
-        if ($road['mandatory_stops']+$road['uncertain_controls']>$p['max_stops']) {$out[]='Mapped stops plus uncertain controls exceed the limit.';}
+        if ($road['mandatory_stops']+$road['uncertain_controls']>$p['max_stops']) {$out[]='Mapped stops plus uncertain controls exceed the limit ('.$road['mandatory_stops'].' stops + '.$road['uncertain_controls'].' uncertain; maximum '.$p['max_stops'].').';}
         foreach (Scorer::eligibility($p) as $key=>$minimum) {
             $value=$road['metrics'][$key]??null;
             if (!is_numeric($value) || (float)$value<$minimum) {
@@ -91,6 +91,7 @@ final class RoadDiagnostics
             $road['combined_into']=$combined[(int)$road['id']]??null;
             if($road['returned'])$road['reasons'][]='Included in a consolidated result; metrics here describe the original source candidate.';
             $road['source_reasons']=$road['reasons'];
+            $road['combined_metrics']=$trace['groups'][(int)$road['id']]['metrics']??null;
             $road['reasons']=self::selectionReasons($road,$trace);
             if($road['returned'])$road['selection_status']='returned';
             elseif(isset($trace['groups'][(int)$road['id']]))$road['selection_status']=$trace['groups'][(int)$road['id']]['reasons']?'combined_filter':'ranking_limit';

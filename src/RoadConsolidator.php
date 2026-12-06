@@ -13,7 +13,7 @@ final class RoadConsolidator
         $road['member_ids']=$ids;
         $road['alternate_names']=RoadNames::collect($members,$road['name']);
         if(count($members)===1&&!$recalculate)return $road;
-        $key=hash('sha256',json_encode([$profile,Scorer::profiles()[$profile],$members,$recalculate?$group['points']:null],JSON_THROW_ON_ERROR));
+        $key=hash('sha256',json_encode(['mapped-controls-v2',$profile,Scorer::profiles()[$profile],$members,$recalculate?$group['points']:null],JSON_THROW_ON_ERROR));
         $cached=$this->db->prepare("SELECT snapshot FROM road_combination_cache WHERE cache_key=? AND created_at>now()-interval '7 days'");
         $cached->execute([$key]);$snapshot=$cached->fetchColumn();
         if($snapshot!==false)return json_decode($snapshot,true,512,JSON_THROW_ON_ERROR);
@@ -43,7 +43,10 @@ final class RoadConsolidator
         }
         $uses=[];foreach($neighbors as $node=>$adjacent)$uses[$node]=count($adjacent)>2?2:1;
         $metrics=Geometry::metrics($points)+Controls::analyze($nodes,$tags,$uses);
-        $metrics['uncertain_controls']+=$missing;
+        // A missing geometry/node association is not evidence of a traffic control.
+        // Keep the gap explicit and reduce confidence without inventing stop counts.
+        $metrics['unmatched_geometry_vertices']=$missing;
+        $metrics['control_node_coverage']=1-$missing/max(1,count($points));
         $statuses=array_column($members,'surface_status');
         $surface=in_array('unpaved',$statuses,true)?'unpaved':(count(array_filter($statuses,static fn($v)=>$v==='paved'))===count($members)?'paved':'unknown');
         $speeds=array_column($members,'speed_mph');

@@ -4,6 +4,8 @@ Every commit is a release. Versions are maintained explicitly in VERSION; there 
 
 ## Commit release notes
 
+- **0.199.2:** Stop counting unmatched geometry vertices as uncertain traffic controls when consolidating overlapping roads. Retain node-association gaps separately and reduce the control confidence contribution instead; preserve mapped-stop filtering and deduplication. Version combination-cache keys so previous artificial counts are recomputed. Show original and combined road metrics separately in missing-road diagnostics, including actual stop counts and filter limit. Add consolidation and diagnostic regressions; saved historical snapshots remain unchanged.
+
 - **0.199.1** fixes BeamNG exports where a ramp joins a through bridge at a shared OpenStreetMap node. The exporter estimates the full through deck from mapped land approaches and uses its junction elevation to anchor the connected bridge spans. It checks grade and terrain clearance and records the shared elevation in the build log.
 
 - **0.199.0:** Fix rejected LiDAR banking fits aborting BeamNG export with “Inf and NaN cannot be JSON encoded.” A singular shifted alignment probe now records unavailable sensitivity/uncertainty as null with an explicit rejection reason, rather than infinity. Reject non-finite numerical fits and normalize invalid shared-contract metrics before retaining rejection diagnostics. Preserve default cross sections and strict JSON encoding; add narrow-coverage, selection and build-log serialization regressions. No road-specific rules or quality-threshold changes.

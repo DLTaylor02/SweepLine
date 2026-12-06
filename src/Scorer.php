@@ -68,7 +68,7 @@ final class Scorer
         foreach (self::profiles()[$profile]['weights'] as $key=>$weight) { $score += $dimensions[$key]*$weight; }
         // Missing surface/speed/control direction is not a quality bonus.
         $confidence = 0.35 + ($m['paved'] ? 0.25 : 0) + (isset($m['speed_mph']) ? 0.2 : 0)
-            + 0.2/(1+$m['uncertain_controls']);
+            + 0.2*max(0.,min(1.,$m['control_node_coverage']??1.))/(1+$m['uncertain_controls']);
         $confidence=round($confidence,3);
         return ['score'=>round(100*$score*(0.7+0.3*$confidence),1), 'confidence'=>round($confidence,3), 'dimensions'=>$dimensions];
     }

@@ -413,7 +413,7 @@ $quick=in_array('--quick',$argv,true)&&!in_array('--integration',$argv,true);
 echo ($failures?'FAIL ':'PASS ').'Core: '.$checks." checks\n";
 $suites=['mapillary','roadside-context','mapped-signs','terrain-tints','surface-appearance','bridge-approaches','bridge-estimates','worker-locks','density-preflight','selection-diagnostics','region-data','history-snapshots','preparation-status','scenery-detail','building-attributes','building-photos','version','time-trials','water','divided-roads','elevations','buildings','guardrails','beamng-enhancements','shadows','intersections','ramps','interchange-network','network-structures','network-structures-archive','ramp-ingestion','region-refresh-download','ramps-archive','interchange-archive','pavement','compute','tunnels','tunnel-clearance','beamng','large-bridges','bridge-deck','carriageways','carriageway-network','median-pavement','median','median-surface','ground-materials','export-memory','resource-cache','carriageway-paint','divided-junctions','import-cleanup','import-input','terrain-contact','terrain-diagnostics','tunnel-profile','scene-loading','navigation','navigation-overlap','interchange-polish','interchange-regression','export-presentation','network-lanes','junction-ground','export-diagnostics'];
 $archiveSuites=['network-structures-archive','interchange-archive','ramps-archive','tunnels','beamng','large-bridges','bridge-deck','carriageways','median-pavement','export-diagnostics'];
-array_unshift($suites,'banking','banking-acquisition','banking-archive');
+array_unshift($suites,'consolidation-controls','banking','banking-acquisition','banking-archive');
 $archiveSuites[]='banking-archive';
 foreach($suites as $suiteName){
     if($quick&&in_array($suiteName,$archiveSuites,true))continue;

@@ -571,7 +571,9 @@ $('road-diagnostic').onsubmit=async event=>{
     data.candidates.forEach(road=>{
       const row=text('div','','diagnostic-road');
       row.append(text('strong',road.name+(road.ref?' ('+road.ref+')':'')),
-        text('p',(road.length_m/1609.344).toFixed(2)+' mi · '+road.mandatory_stops+' stops + '+road.uncertain_controls+' uncertain · '+road.highway));
+        text('p','Source candidate: '+(road.length_m/1609.344).toFixed(2)+' mi · '+road.mandatory_stops+' stops + '+road.uncertain_controls+' uncertain · '+road.highway));
+      if(road.combined_metrics){const m=road.combined_metrics;row.append(text('p','Combined result: '+(m.length_m/1609.344).toFixed(2)+' mi · '+m.mandatory_stops+' stops + '+m.uncertain_controls+' uncertain'));
+        if(m.unmatched_geometry_vertices)row.append(text('p',m.unmatched_geometry_vertices+' geometry vertices could not be matched to source nodes. This reduces data confidence; these are not counted as stops.'));}
       if(alternateLabel(road))row.append(text('p',alternateLabel(road)));
       const reasons=road.reasons.length?road.reasons:['Included in the current search results.'];
       reasons.forEach(reason=>row.append(text('p',reason)));

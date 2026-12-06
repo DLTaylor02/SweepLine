@@ -65,7 +65,8 @@ final class Api
             $progress($stage);
             $road=$service->combine($group,$p['profile']);
             $reasons=RoadDiagnostics::reasons($road,$p);
-            if($trace)$trace('group',['members'=>array_map('intval',array_column($group['members'],'id')),'id'=>$road['id'],'name'=>$road['name'],'reasons'=>$reasons]);
+            if($trace)$trace('group',['members'=>array_map('intval',array_column($group['members'],'id')),'id'=>$road['id'],'name'=>$road['name'],'reasons'=>$reasons,
+                'metrics'=>['length_m'=>$road['length_m'],'mandatory_stops'=>$road['mandatory_stops'],'uncertain_controls'=>$road['uncertain_controls'],'unmatched_geometry_vertices'=>$road['metrics']['unmatched_geometry_vertices']??0]]);
             if(!$reasons)$results[]=$road;
         }
         usort($results,static fn($a,$b)=>($b['score']<=>$a['score'])?:($b['length_m']<=>$a['length_m'])?:($a['id']<=>$b['id']));

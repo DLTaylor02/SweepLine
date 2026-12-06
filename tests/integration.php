@@ -57,6 +57,18 @@ try {
     check($detail['geometry_key']===$api->detail($sourceId,'open')['geometry_key'],'Contained grouping preserves stable favorite geometry identity');
     $exported=$api->exportRoad($combined['id'],'open',false,$combined['member_ids']);
     check(str_contains(SweepLine\RoadExport::gpx(SweepLine\RoadExport::prepare($exported)),'Synthetic Alternate Road'),'Combined API export retains aliases');
+    $db->beginTransaction();
+    try{
+        // Add interpolated geometry vertices that deliberately have no OSM node identity.
+        $db->prepare("UPDATE road_candidates SET geom=ST_AddPoint(ST_AddPoint(geom::geometry,
+            ST_LineInterpolatePoint(ST_MakeLine(ST_PointN(geom::geometry,1),ST_PointN(geom::geometry,2)),2.0/3),1),
+            ST_LineInterpolatePoint(ST_MakeLine(ST_PointN(geom::geometry,1),ST_PointN(geom::geometry,2)),1.0/3),1)::geography
+            WHERE id IN (?,?)")->execute([$sourceId,$cloneId]);
+        $rerun=$api->search(['profile'=>'open','zip'=>'12345','max_stops'=>1])['results'];
+        $matched=array_values(array_filter($rerun,static fn($r)=>in_array($cloneId,$r['member_ids']??[],true)));
+        check(count($matched)===1&&$matched[0]['mandatory_stops']===1&&$matched[0]['uncertain_controls']===0,'Native discovery retains overlapping road with unmatched vertices under stop limit');
+        check(($matched[0]['metrics']['unmatched_geometry_vertices']??0)>=2,'Native consolidation records unmatched vertices separately from controls');
+    }finally{$db->rollBack();}
 } finally {$db->prepare('DELETE FROM road_candidates WHERE id=?')->execute([$cloneId]);}
 
 foreach ($api->search(['profile'=>'open','zip'=>'12345','max_stops'=>1])['results'] as $road) { check($road['mandatory_stops']+$road['uncertain_controls']<=1,'Stop limit includes uncertain controls'); }

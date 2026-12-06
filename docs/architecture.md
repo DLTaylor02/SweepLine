@@ -230,4 +230,6 @@ Validated BeamNG inputs are shared for seven days in the owner-only `var/beam-re
 
 ## Durable web discovery
 
+Overlap consolidation counts controls only from mapped control/access tags associated with the combined geometry. Vertices without an imported node match are recorded as `unmatched_geometry_vertices`, with a separate `control_node_coverage` factor reducing the control-confidence contribution; they are not stop signs or uncertain controls. The mapped inventory remains incomplete and is not proof of a stop-free road. Combination cache keys include a control-analysis revision so previously inflated counts are recomputed without clearing imported regions. Missing-road diagnostics expose both source and combined metrics and the actual stop-filter totals. Existing history snapshots remain historical; run a fresh search to apply this correction.
+
 See [search processing](search-processing.md) for migration 022, the independent PHP search service, admission limits, reconnection, cancellation and timeout behavior. This supersedes synchronous web-discovery processing for the Discovery UI; compatibility API calls remain synchronous.
