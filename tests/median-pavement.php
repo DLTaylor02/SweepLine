@@ -35,11 +35,12 @@ try{
  $wallFile=$medianZip->getFromName($medianBase.'art/roads/carriageway_0-median.dae');
  check(is_string($wallFile)&&str_contains($wallFile,'COLLADA')&&($medianReport['tracks'][0]['divider_segments']??0)>0,'Generated ZIP contains closed collision median divider geometry');
 
- $medianGround=array_values(array_filter($medianScene,static fn($o)=>($o['name']??'')==='median_ground'));
- check(count($medianGround)===1&&$medianGround[0]['collisionType']==='Visible Mesh Final','Generated ZIP includes the exact median terrain collision surface');
- $groundXml=$medianZip->getFromName($medianBase.'art/terrains/median-ground.dae');
- check(is_string($groundXml)&&simplexml_load_string($groundXml)!==false&&$medianMapReport['median']['refined_surface']['triangles']>0,'Generated median geometry is valid COLLADA and recorded in build diagnostics');
- $groundMaterials=json_decode($medianZip->getFromName($medianBase.'art/terrains/median.materials.json'),true,512,JSON_THROW_ON_ERROR);
+ $roadGround=$medianMapReport['intersection_context']['road_edge_ground'];
+ $medianGround=array_values(array_filter($medianScene,static fn($o)=>str_starts_with($o['name']??'','road_ground_')));
+ check($medianGround&&count(array_filter($medianGround,static fn($o)=>$o['collisionType']==='Visible Mesh Final'))===count($medianGround),'Shared median and shoulder terrain provides collision');
+ $groundXml=$medianZip->getFromName(ltrim($medianGround[0]['shapeName'],'/'));
+ check(is_string($groundXml)&&simplexml_load_string($groundXml)!==false&&$roadGround['triangles']>0,'Shared ground geometry is valid COLLADA and recorded in build diagnostics');
+ $groundMaterials=json_decode($medianZip->getFromName($medianBase.'art/terrains/road-ground.materials.json'),true,512,JSON_THROW_ON_ERROR);
  check($groundMaterials&&count(array_filter($groundMaterials,static fn($m)=>in_array($m['groundType'],['GRASS','DIRT','ROCK','GRAVEL'],true)))===count($groundMaterials),'Median collision uses terrain ground types instead of roadway or custom sticky material');
 
  $groundDoc=simplexml_load_string($groundXml);$groundDoc->registerXPathNamespace('c','http://www.collada.org/2005/11/COLLADASchema');
@@ -47,7 +48,7 @@ try{
  $allPbr=true;foreach($groundMaterials as $mat)$allPbr=$allPbr&&$mat['version']===1.5&&isset($mat['Stages'][0]['baseColorMap']);
  check($allPbr,'Exported median materials use the shared terrain PBR pipeline');
  $terrainBytes=$medianZip->getFromName($medianBase.'theTerrain.ter');$medianLayerBytes=substr($terrainBytes,5+64*64*2,64*64);
- check(substr_count($medianLayerBytes,chr(255))===$medianMapReport['median']['refined_surface']['replacement_cells']+($medianMapReport['intersection_context']['road_edge_ground']['replacement_cells']??0),'Exported median replaces native collision cells instead of overlaying them');
+ check(substr_count($medianLayerBytes,chr(255))===$roadGround['replacement_cells']&&$medianLayerBytes[0]!=="\xff",'Exported ground replaces only affected native collision cells');
 
  $medianZip->close();
  check(glob($medianDirectory.'/sl-mesh-*')===[],'Successful ZIP export removes private file-backed mesh sources');

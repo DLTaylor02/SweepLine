@@ -88,7 +88,7 @@
             $gx=$p[0]/5.;$gy=$p[1]/5.;$xs=abs($gx-round($gx))<1e-6?[(int)round($gx)-1,(int)round($gx)]:[(int)floor($gx)];
             $ys=abs($gy-round($gy))<1e-6?[(int)round($gy)-1,(int)round($gy)]:[(int)floor($gy)];
             foreach($xs as $x)foreach($ys as $y)if($x>=0&&$y>=0&&$x<$n-1&&$y<$n-1&&$patch['layers'][$y*$n+$x]!=="\xff"){
-                $seamCount++;if(abs($p[2]-SweepLine\BeamMedianSurface::nativeHeight($local,$p[0],$p[1],0.,64.))>1e-6)$nativeSeams=false;
+                $seamCount++;if(abs($p[2]-$local->nativeHeight($p[0],$p[1],0.,64.))>1e-6)$nativeSeams=false;
             }
         }
     }

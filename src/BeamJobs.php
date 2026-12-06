@@ -4,12 +4,6 @@ namespace SweepLine;
 use PDO;
 final class BeamJobs
 {
-    public const USER_QUEUE_LIMIT=7;
-    public const GLOBAL_QUEUE_LIMIT=20;
-    public static function checkCapacity(int $own,int $total):void{
-        if($own>=self::USER_QUEUE_LIMIT)throw new HttpException(429,'You already have 7 active BeamNG exports. Finish or cancel one before adding another.');
-        if($total>=self::GLOBAL_QUEUE_LIMIT)throw new HttpException(429,'The shared BeamNG export queue is full. Please try again shortly.');
-    }
     public const ENQUEUE_LOCK=73019425;
     public const MAINTENANCE_LOCK=73019426;
     public function __construct(private PDO $db,private ?\Closure $rasterSource=null,private ?string $storageRoot=null) {}
@@ -25,6 +19,24 @@ final class BeamJobs
         return $root;
     }
     private function directory(string $id): string {return $this->root().'/'.self::validId($id);}
+    private static function fingerprint(array $plan): string
+    {
+        // The log records selection provenance. The resolved plan defines the map.
+        unset($plan['selection']);
+        $sort = static function (array &$values) use (&$sort): void {
+            if(!array_is_list($values))ksort($values,SORT_STRING);
+            foreach($values as &$value)if(is_array($value))$sort($value);
+        };
+        $sort($plan);
+        return hash('sha256','beamng-map-'.Version::number().json_encode($plan,JSON_THROW_ON_ERROR));
+    }
+    private function hasMap(string $id): bool
+    {
+        $dir=$this->directory($id);
+        $file=$dir.'/map.zip';
+        clearstatcache(true);
+        return !is_link($dir) && !is_link($file) && is_file($file) && is_readable($file) && filesize($file)>0;
+    }
     private function remove(string $id): void
     {
         $dir=$this->directory($id);
@@ -56,16 +68,25 @@ final class BeamJobs
         $road=RoadNames::prefer($road,$input['preferred_name']??null);
         $plan=BeamPlan::project($this->db,$road,$options);$payload=json_encode($plan,JSON_THROW_ON_ERROR);
         if(strlen($payload)>2097152)throw new \InvalidArgumentException('This road contains too much geometry for BeamNG export. Choose a shorter stretch.');
-        $fingerprint=hash('sha256','beamng-v0.40-88-'.Version::number().$payload);
+        $version=Version::number();
+        $legacyFingerprint=hash('sha256','beamng-v0.40-88-'.$version.$payload);
+        $fingerprint=self::fingerprint($plan);
         $this->db->beginTransaction();
         try {
             $this->db->exec('SELECT pg_advisory_xact_lock('.self::ENQUEUE_LOCK.')');
             $this->db->prepare('SELECT id FROM app_users WHERE id=? FOR UPDATE')->execute([$user]);
-            $q=$this->db->prepare("SELECT id FROM beamng_exports WHERE user_id=? AND fingerprint=? AND status IN ('queued','running') ORDER BY created_at DESC LIMIT 1");
-            $q->execute([$user,$fingerprint]);$id=$q->fetchColumn();
+            $q=$this->db->prepare("SELECT id,status FROM beamng_exports WHERE user_id=? AND fingerprint IN (?,?) AND
+                ((status IN ('queued','running') AND NOT cancel_requested) OR
+                 (status='complete' AND expires_at>now() AND report->>'sweepline_version'=?))
+                ORDER BY (status='complete') DESC,created_at DESC,id");
+            $q->execute([$user,$fingerprint,$legacyFingerprint,$version]);
+            $id=null;
+            while($match=$q->fetch(PDO::FETCH_ASSOC)){
+                if($match['status']==='complete' && !$this->hasMap($match['id']))continue;
+                $id=$match['id'];break;
+            }
+            $q->closeCursor();
             if(!$id) {
-                $q=$this->db->prepare("SELECT count(*) FILTER (WHERE user_id=?) AS own,count(*) AS total FROM beamng_exports WHERE status IN ('queued','running')");
-                $q->execute([$user]);$counts=$q->fetch(PDO::FETCH_ASSOC);self::checkCapacity((int)$counts['own'],(int)$counts['total']);
                 $id=bin2hex(random_bytes(16));
                 $this->db->prepare('INSERT INTO beamng_exports(id,user_id,fingerprint,name,payload) VALUES (?,?,?,?,?::jsonb)')->execute([$id,$user,$fingerprint,$plan['name'],$payload]);
             }
@@ -86,7 +107,7 @@ final class BeamJobs
             $position->execute([$id]);$queue=$position->fetch(PDO::FETCH_ASSOC);
             if($queue){$row['queue_position']=(int)$queue['position'];$row['queue_total']=(int)$queue['total'];}
         }
-        if($row['status']==='complete' && strtotime($row['expires_at'])<=time()){$row['status']='expired';$row['progress']='Download expired. Generate a new export.';}
+        if($row['status']==='complete' && (strtotime($row['expires_at']??'')<=time() || !$this->hasMap($id))){$row['status']='expired';$row['progress']='Download no longer available. Generate a new export.';}
         $row['report']=$row['report']?json_decode($row['report'],true,512,JSON_THROW_ON_ERROR):null;
         $row['stages']=BeamStages::LABELS;$row['stage']=$row['status']==='complete'?count(BeamStages::LABELS):(int)($row['report']['progress_stage']??BeamStages::index($row['progress']));
         $row['banking_details']=isset($row['report']['banking'])?BeamBanking::details($row['report']['banking']):[];
@@ -120,7 +141,8 @@ final class BeamJobs
         if($job['status']!=='complete')throw new HttpException(409,'This export is not ready.');
         $file=$this->directory($id).'/map.zip';
         if(is_link($file) || !is_file($file))throw new HttpException(410,'The temporary export is no longer available.');
-        $handle=fopen($file,'rb');if(!$handle)throw new \RuntimeException('Cannot read export.');
+        $handle=@fopen($file,'rb');if(!$handle)throw new HttpException(410,'The temporary export is no longer available.');
+        header('Cache-Control: private, no-store');
         header('Content-Type: application/zip');
         header('Content-Disposition: attachment; filename="'.pathinfo(RoadExport::filename($job['name'],'gpx'),PATHINFO_FILENAME).'-beamng.zip"');
         header('Content-Length: '.fstat($handle)['size']);
@@ -175,6 +197,8 @@ final class BeamJobs
             $budget=(new StorageSettings($this->db))->read()['database_budget_mb']*1048576;
             if((int)$this->db->query('SELECT pg_database_size(current_database())')->fetchColumn()>$budget)throw new \RuntimeException('Database storage budget reached. SuperAdmin can raise it on Manage.');
             $this->db->exec("SET statement_timeout='0'");$plan=json_decode($job['payload'],true,512,JSON_THROW_ON_ERROR);
+            // A queued job can be picked up after an upgrade. Stamp the version that builds it.
+            $fingerprint=self::fingerprint($plan);
             if(!$this->rasterSource){
                 $progress('Matching road network and opposite carriageways');
                 $plan['carriageway_data']=BeamCarriageways::fetch($this->db,$plan,$progress);
@@ -238,7 +262,7 @@ final class BeamJobs
             $q=$this->db->prepare('SELECT cancel_requested FROM beamng_exports WHERE id=? FOR UPDATE');$q->execute([$id]);$state=$q->fetch(PDO::FETCH_ASSOC);if(!$state || $state['cancel_requested'])throw new JobCancelled('Export cancelled.');
             if(!rename($dir.'/map.zip.part',$dir.'/map.zip'))throw new \RuntimeException('Cannot finalize ZIP.');
             foreach(scandir($dir) as $file)if($file!=='.'&&$file!=='..'&&$file!=='map.zip'&&is_file($dir.'/'.$file))unlink($dir.'/'.$file);
-            $this->db->prepare("UPDATE beamng_exports SET status='complete',progress='Map ready. Download available for 30 minutes.',file_bytes=?,report=?::jsonb,expires_at=now()+interval '30 minutes',payload='{}'::jsonb,updated_at=now() WHERE id=?")->execute([filesize($dir.'/map.zip'),json_encode($report,JSON_THROW_ON_ERROR),$id]);$this->db->commit();
+            $this->db->prepare("UPDATE beamng_exports SET status='complete',progress='Map ready. Download available for 24 hours after completion.',file_bytes=?,report=?::jsonb,expires_at=now()+interval '24 hours',payload='{}'::jsonb,updated_at=now(),fingerprint=? WHERE id=?")->execute([filesize($dir.'/map.zip'),json_encode($report,JSON_THROW_ON_ERROR),$fingerprint,$id]);$this->db->commit();
         } catch(\Throwable $e) {
             if($this->db->inTransaction())$this->db->rollBack();$this->remove($id);
             $cancel=$e instanceof JobCancelled;

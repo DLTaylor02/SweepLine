@@ -46,16 +46,17 @@ final class BeamAssets
         return self::mesh($vertices,$triangles,$material);
     }
 
-    public static function mesh(array $vertices,array $triangles,string $material,array $textureCoordinates=[],array $faceMaterials=[],array $detailCoordinates=[]): string
+    public static function mesh(array $vertices,array $triangles,string $material,array $textureCoordinates=[],array $faceMaterials=[],array $detailCoordinates=[],array $vertexNormals=[]): string
     {
         $positions=[];$normals=[];$tex=[];$detailTex=[];$groups=[];$id=0;$textured=(bool)$textureCoordinates;$detailed=$textured&&(bool)$detailCoordinates;
         foreach($triangles as $face=>$triangle){
             [$a,$b,$c]=array_map(static fn($i)=>$vertices[$i],$triangle);
             $u=[$b[0]-$a[0],$b[1]-$a[1],$b[2]-$a[2]];$v=[$c[0]-$a[0],$c[1]-$a[1],$c[2]-$a[2]];
             $normal=[$u[1]*$v[2]-$u[2]*$v[1],$u[2]*$v[0]-$u[0]*$v[2],$u[0]*$v[1]-$u[1]*$v[0]];$len=sqrt(array_sum(array_map(static fn($x)=>$x*$x,$normal)))?:1;
+            $normal=[$normal[0]/$len,$normal[1]/$len,$normal[2]/$len];
             $group=$faceMaterials[$face]??$material;
             foreach([$a,$b,$c] as $corner=>$p){
-                array_push($positions,...$p);array_push($normals,...array_map(static fn($x)=>$x/$len,$normal));
+                array_push($positions,...$p);array_push($normals,...($vertexNormals[$triangle[$corner]]??$normal));
                 $groups[$group][]=$id;$groups[$group][]=$id;
                 if($textured){array_push($tex,...$textureCoordinates[$face][$corner]);$groups[$group][]=$id;}if($detailed){array_push($detailTex,...$detailCoordinates[$face][$corner]);$groups[$group][]=$id;}$id++;
             }

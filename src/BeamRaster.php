@@ -54,6 +54,21 @@ final class BeamRaster
         $ix=(int)floor($gx);$iy=(int)floor($gy);$tx=$gx-$ix;$ty=$gy-$iy;
         return (1-$ty)*((1-$tx)*$this->cell($ix,$iy)+$tx*$this->cell($ix+1,$iy))+$ty*((1-$tx)*$this->cell($ix,$iy+1)+$tx*$this->cell($ix+1,$iy+1));
     }
+    /** Read the same quantized, map-local vertex height as the packaged TerrainBlock. */
+    public function nativeVertex(int $x,int $y,float $origin=0.,float $heightRange=0.): float
+    {
+        $z=$this->cell($x,$y)-$origin;
+        return $heightRange>0?max(0,min(65535,round($z/$heightRange*65536)))*$heightRange/65536:$z;
+    }
+    /** Interpolate the exported terrain triangles using their actual diagonal. */
+    public function nativeHeight(float $x,float $y,float $origin=0.,float $heightRange=0.): float
+    {
+        $step=$this->side/$this->size;$gx=max(0,min($this->size-1,$x/$step));$gy=max(0,min($this->size-1,$y/$step));
+        $ix=(int)floor($gx);$iy=(int)floor($gy);$tx=$gx-$ix;$ty=$gy-$iy;
+        $a=$this->nativeVertex($ix,$iy,$origin,$heightRange);$b=$this->nativeVertex($ix+1,$iy,$origin,$heightRange);
+        $c=$this->nativeVertex($ix+1,$iy+1,$origin,$heightRange);$d=$this->nativeVertex($ix,$iy+1,$origin,$heightRange);
+        return $tx>=$ty?(1-$tx)*$a+($tx-$ty)*$b+$ty*$c:(1-$ty)*$a+$tx*$c+($ty-$tx)*$d;
+    }
     public function rgb(int $x,int $y): array
     {
         $x=max(0,min($this->size-1,$x));$y=max(0,min($this->size-1,$y));$offset=($this->size-1-$y)*$this->size+$x;$plane=$this->size*$this->size;

@@ -235,9 +235,8 @@ final class BeamMap
         foreach($carriageways as &$track)$track['terrain_correction']['exact_pavement']=BeamTerrainContact::clear($track['road'],$track['profiles'],$raster,$origin,$mainStructureMask|$companionMask,$progress,BeamIntersections::markingSections($track['road'],$track['profiles'],$track['context']['junctions'])['points']);
         unset($track);
         $medianMask=$mainStructureMask|$companionMask;
-        $medianSurfaceMask=str_repeat("\0",$n*$n);
-        foreach($preparedIntersections['roads'] as $branch){$medianMask=BeamRoadSurface::primaryContactMask($branch['points'],$branch['profiles'],$raster,$medianMask);$medianSurfaceMask=BeamRoadSurface::primaryContactMask($branch['points'],$branch['profiles'],$raster,$medianSurfaceMask);}
-        foreach($carriageways as $track)foreach($track['context']['roads'] as $branch){$medianMask=BeamRoadSurface::primaryContactMask($branch['points'],$branch['profiles'],$raster,$medianMask);$medianSurfaceMask=BeamRoadSurface::primaryContactMask($branch['points'],$branch['profiles'],$raster,$medianSurfaceMask);}
+        foreach($preparedIntersections['roads'] as $branch)$medianMask=BeamRoadSurface::primaryContactMask($branch['points'],$branch['profiles'],$raster,$medianMask);
+        foreach($carriageways as $track)foreach($track['context']['roads'] as $branch)$medianMask=BeamRoadSurface::primaryContactMask($branch['points'],$branch['profiles'],$raster,$medianMask);
         $median=BeamMedian::build($road,$profiles,$carriageways,$coveredSpans,$raster,$origin,$medianMask,$progress);
         $waterTracks=[['road'=>$road,'profiles'=>$profiles,'bridges'=>$bridges,'tunnels'=>$tunnels]];
         foreach($carriageways as $track)$waterTracks[]=$track;
@@ -264,12 +263,9 @@ final class BeamMap
             $prefix='sl_'.substr($id,0,12);$materials=[];$terrainNames=[];$ground=['GRASS','DIRT','ROCK','CONCRETE','DIRT'];
             $tunnelGeometry=BeamTunnels::build($road,$profiles,$tunnels,$raster,$origin,$categories,$prefix.'_tunnel',$prefix.'_tunnel_terrain',$progress,$tunnelTracks,$maxHeight,true);
             $contactRepair=BeamTerrainContact::repairCorridors($repairSurfaces,$raster,$origin,$progress,$tunnelGeometry['layers']);
-            // Native shaping remains the broad base; exact median ground no longer depends on grid fitting.
-            $median['report']['contact_passes']=[];
-            unset($repairSurfaces,$median['edge_targets']);
-            $contactRepair['median_contact_refined']=false;
+            unset($repairSurfaces);
             $contactRepair['tunnel_patch_rebuilt']=false;
-            if($tunnelGeometry['shell']!==null&&(array_sum(array_column($contactRepair['roads'],'lowered_vertices'))>0||$contactRepair['median_contact_refined'])){
+            if($tunnelGeometry['shell']!==null&&array_sum(array_column($contactRepair['roads'],'lowered_vertices'))>0){
                 unset($tunnelGeometry);$progress('Updating tunnel seams after final terrain clearance checks');
                 $tunnelGeometry=BeamTunnels::build($road,$profiles,$tunnels,$raster,$origin,$categories,$prefix.'_tunnel',$prefix.'_tunnel_terrain',$progress,$tunnelTracks,$maxHeight,true);$contactRepair['tunnel_patch_rebuilt']=true;
             }
@@ -280,21 +276,14 @@ final class BeamMap
                 unset($tunnelGeometry['terrain_surface'],$tunnelGeometry['terrain']);
                 $tunnelGeometry['terrain_files']=BeamGroundMaterials::write($tunnelGround,'art/tunnels/terrain-patch.dae',$putMesh);$tunnelGeometry['report']['mesh_parts']=count($tunnelGeometry['terrain_files']);$tunnelGeometry['report']['ground_materials']=$tunnelGround['report'];$tunnelGround=['materials'=>$tunnelGround['materials']];
             }
-            $progress('Building exact pavement-edge median terrain');
-            $medianSurface=BeamMedianSurface::build($road,$profiles,$carriageways,$coveredSpans,$raster,$medianSurfaceMask,$categories,$progress,$origin,$maxHeight);
-            $medianSurface=BeamMedianSurface::replaceCells($medianSurface,$raster,$origin,$categories,$progress,$maxHeight);
-            $categories=$medianSurface['layers'];unset($medianSurface['layers']);
-            $median['report']['refined_surface']=$medianSurface['report'];
-            $medianGround=BeamGroundMaterials::prepare($medianSurface,$groundLayers,$raster,$terrainStyle,$prefix.'_median_ground',$path,$progress);unset($medianSurface);
-            $median['report']['ground_materials']=$medianGround['report'];
-            $median['report']['refined_surface']['collision_ground_types']=array_values(array_unique(array_column($medianGround['materials'],'groundType')));
-            $medianGround=['files'=>BeamGroundMaterials::write($medianGround,'art/terrains/median-ground.dae',$putMesh),'materials'=>$medianGround['materials'],'has_faces'=>(bool)$medianGround['faces']];
             $roadGround=['files'=>[],'materials'=>[],'report'=>null];
             if($explicitPavement){
                 $progress('Refining terrain at exact pavement edges');
                 $groundSurfaces=(static function()use($road,$profiles,$coveredSpans,$carriageways,$preparedIntersections): \Generator{
-                    yield ['road'=>$road,'profiles'=>$profiles,'spans'=>$coveredSpans];
-                    foreach($carriageways as $track)yield ['road'=>$track['road'],'profiles'=>$track['profiles'],'spans'=>array_merge($track['bridges'],$track['tunnels'])];
+                    yield ['road'=>$road,'profiles'=>$profiles,'spans'=>$coveredSpans,
+                        'render'=>BeamIntersections::markingSections($road,$profiles,$preparedIntersections['junctions'])['points']];
+                    foreach($carriageways as $track)yield ['road'=>$track['road'],'profiles'=>$track['profiles'],'spans'=>array_merge($track['bridges'],$track['tunnels']),
+                        'render'=>BeamIntersections::markingSections($track['road'],$track['profiles'],$track['context']['junctions'])['points']];
                     $mainSurfaces=$preparedIntersections['main_surfaces']??[];
                     foreach($preparedIntersections['roads'] as $branch)yield ['triangles'=>static fn()=>BeamPavement::drivingTriangles($branch,$mainSurfaces)];
                     foreach($carriageways as $track){
@@ -305,6 +294,7 @@ final class BeamMap
                 $roadGround=BeamRoadGround::write($groundSurfaces,$raster,$origin,$categories,$groundLayers,$terrainStyle,$prefix.'_road_ground',$path,$putMesh,$progress,$maxHeight);
                 $categories=$roadGround['layers'];unset($roadGround['layers'],$groundSurfaces);
             }
+            $median['report']['refinement']='Median and shoulder cells share the measured contact check in intersection_context.road_edge_ground.';
             $progress('Writing collision terrain and generic surface materials');
             // v0.40 terrain UVs are in layer/grid units, not world meters.
             for($i=0;$i<($terrainStyle==='stock'?count(BeamTerrain::PALETTE):5);$i++) {
@@ -323,7 +313,7 @@ final class BeamMap
             $materials[$prefix.'_terrain_set']=['class'=>'TerrainMaterialTextureSet','name'=>$prefix.'_terrain_set','baseTexSize'=>[$terrainStyle==='stock'?1024:$n,$terrainStyle==='stock'?1024:$n],'macroTexSize'=>[64,64],'detailTexSize'=>[$terrainStyle==='stock'?1024:64,$terrainStyle==='stock'?1024:64]];
             $put('art/terrains/main.materials.json',self::json($materials));
             BeamTextures::write($terrainRaster,$terrainStyle,$compute,$put,$progress);
-            unset($terrainRaster,$categories,$groundLayers,$medianSurfaceMask,$materials);
+            unset($terrainRaster,$categories,$groundLayers,$materials);
             $objects=[['class'=>'LevelInfo','name'=>'theLevelInfo','__parent'=>'MissionGroup','levelName'=>$plan['name'],'visibleDistance'=>16000,'fogDensity'=>0.000015,'fogAtmosphereHeight'=>2000],
                 ['class'=>'ScatterSky','name'=>'theSky','__parent'=>'MissionGroup','sunSize'=>1,'skyBrightness'=>40,'exposure'=>1,'elevation'=>50,'azimuth'=>180,'ambientScale'=>[1,1,1,1],'sunScale'=>[1,1,1,1],'ambientScaleGradientFile'=>'art/sky_gradients/default/gradient_ambient.png','sunScaleGradientFile'=>'art/sky_gradients/default/gradient_sunscale.png','colorizeGradientFile'=>'art/sky_gradients/default/gradient_colorize.png'],
                 // BeamNG's normalized clock starts at noon; 18:20 is 380 minutes later.
@@ -343,15 +333,11 @@ final class BeamMap
                 foreach($tunnelGeometry['objects'] as &$tunnelObject)if($tunnelObject['class']==='TSStatic')$tunnelObject['shapeName']=$path.$tunnelObject['shapeName'];unset($tunnelObject);
                 $objects=array_merge($objects,$tunnelGeometry['objects']);unset($tunnelGeometry['shell'],$tunnelGeometry['terrain'],$tunnelGeometry['objects']);
             }
-            if($medianGround['has_faces']){
-                $put('art/terrains/median.materials.json',self::json($medianGround['materials']));
-                foreach($medianGround['files'] as $i=>$file)$objects[]=['class'=>'TSStatic','name'=>'median_ground'.($i?'_'.$i:''),'__parent'=>'MissionGroup','shapeName'=>$path.$file,'position'=>[0,0,0],'rotationMatrix'=>[1,0,0,0,1,0,0,0,1],'scale'=>[1,1,1],'collisionType'=>'Visible Mesh Final','decalType'=>'Visible Mesh Final','castShadows'=>true];
-            }
             if($roadGround['files']){
                 $put('art/terrains/road-ground.materials.json',self::json($roadGround['materials']));
                 foreach($roadGround['files'] as $i=>$file)$objects[]=['class'=>'TSStatic','name'=>'road_ground_'.$i,'__parent'=>'MissionGroup','shapeName'=>$path.$file,'position'=>[0,0,0],'rotationMatrix'=>[1,0,0,0,1,0,0,0,1],'scale'=>[1,1,1],'collisionType'=>'Visible Mesh Final','decalType'=>'Visible Mesh Final','castShadows'=>true];
             }
-            $roadGroundReport=$roadGround['report'];unset($roadGround,$medianGround,$tunnelGround);
+            $roadGroundReport=$roadGround['report'];unset($roadGround,$tunnelGround);
             $progress('Building road surfaces, intersections and traffic links');
             $placementRoads=[['name'=>'primary','points'=>$road,'profiles'=>$profiles]];
             foreach($carriageways as $t){

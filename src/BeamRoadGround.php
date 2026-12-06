@@ -5,7 +5,9 @@ namespace SweepLine;
 /** Keep native ground unless a local pavement contact needs sub-cell refinement. */
 final class BeamRoadGround
 {
-    private const TILE_CELLS=32;
+    private const TILE_CELLS=16;
+    private const TRIANGLE_BYTES=76;
+    private const EDGE_CLEARANCE_M=0.05;
     private const MIN_NATIVE_CLEARANCE_M=0.01;
     private const MAX_NATIVE_EDGE_GAP_M=0.10;
     // Clipping nearly coincident boundaries can leave micrometre XY residuals.
@@ -15,43 +17,42 @@ final class BeamRoadGround
     {
         $geometry=tmpfile();if($geometry===false)throw new \RuntimeException('Cannot create private terrain refinement workspace.');
         try{
-            $n=$raster->size;$step=$raster->side/$n;$blend=max(4.,min(8.,$step));$tiles=[];$count=0;$tileColumns=(int)ceil($n/self::TILE_CELLS);
+            $n=$raster->size;$step=$raster->side/$n;$blend=max(4.,min(8.,$step));$tiles=[];$count=0;$sourceId=0;$tileColumns=(int)ceil($n/self::TILE_CELLS);
             foreach($surfaces as $surface){
                 $progress(null);
                 if(isset($surface['triangles']))$triangles=($surface['triangles'])();
-                else{
-                    $sections=BeamJunctionBoundary::sections($surface['road'],$surface['profiles']);$triangles=[];
-                    for($i=1;$i<count($sections);$i++)foreach([[$sections[$i-1][0],$sections[$i-1][1],$sections[$i][1]],[$sections[$i-1][0],$sections[$i][1],$sections[$i][0]]] as $t)
-                        if(BeamPolygon::cross(...$t)>1e-8)$triangles[]=$t;
-                    $triangles=BeamTerrainContact::excludeSpans($triangles,$surface['road'],$surface['spans']??[]);
-                }
+                else $triangles=BeamTerrainContact::ordinaryTriangles($surface['road'],$surface['profiles'],$surface['spans']??[],$surface['render']??null);
                 foreach($triangles as $tri){
                     if(abs(BeamPolygon::cross(...$tri))<1e-8)continue;
-                    $id=$count++;$flat=[];foreach($tri as $p)array_push($flat,...$p);
-                    if(fwrite($geometry,pack('d*',...$flat))!==72)throw new \RuntimeException('Cannot write terrain refinement workspace.');
-                    $xs=array_column($tri,0);$ys=array_column($tri,1);$margin=$blend+$step;
+                    $id=$count++;$flat=[];foreach($tri as $p)array_push($flat,...$p);$flat[]=$sourceId;
+                    if(fwrite($geometry,pack('d9V',...$flat))!==self::TRIANGLE_BYTES)throw new \RuntimeException('Cannot write terrain refinement workspace.');
+                    // Include two neighboring cells for consistent edge topology
+                    // and normals across adjacent mesh tiles.
+                    $xs=array_column($tri,0);$ys=array_column($tri,1);$margin=$blend+3*$step;
                     $loX=max(0,(int)floor((min($xs)-$margin)/$step));$hiX=min($n-2,(int)floor((max($xs)+$margin)/$step));
                     $loY=max(0,(int)floor((min($ys)-$margin)/$step));$hiY=min($n-2,(int)floor((max($ys)+$margin)/$step));
                     for($ty=intdiv($loY,self::TILE_CELLS);$ty<=intdiv($hiY,self::TILE_CELLS);$ty++)
                     for($tx=intdiv($loX,self::TILE_CELLS);$tx<=intdiv($hiX,self::TILE_CELLS);$tx++){
                         $key=$ty*$tileColumns+$tx;$tiles[$key]=($tiles[$key]??'').pack('V',$id);
                     }
-                }unset($triangles,$sections);
+                }unset($triangles);
+                $sourceId++;
             }
             unset($surfaces,$surface,$tri,$flat);
-            ksort($tiles);$vertices=[];$faces=[];$files=[];$materials=[];$part=0;
-            $report=['replacement_cells'=>0,'triangles'=>0,'source_pavement_triangles'=>$count,'existing_hole_cells_skipped'=>0,'edge_clearance_m'=>.05,'blend_width_m'=>$blend,
+            ksort($tiles);$files=[];$materials=[];$part=0;
+            $report=['replacement_cells'=>0,'triangles'=>0,'source_pavement_triangles'=>$count,'existing_hole_cells_skipped'=>0,'edge_clearance_m'=>self::EDGE_CLEARANCE_M,'blend_width_m'=>$blend,
                 'index_tile_cells'=>self::TILE_CELLS,'geometry_storage'=>'Private temporary file; compact tile-local cell index','minimum_face_batch'=>null,'maximum_face_batch'=>0,
                 'inspected_cells'=>0,'required_cells'=>0,'transition_cells'=>0,'native_cells_retained'=>0,'maximum_native_edge_gap_m'=>0.,
                 'selection_reasons'=>['edge_gap'=>0,'terrain_intrusion'=>0],'maximum_allowed_native_edge_gap_m'=>self::MAX_NATIVE_EDGE_GAP_M,'minimum_native_clearance_m'=>self::MIN_NATIVE_CLEARANCE_M,'pavement_edge_tolerance_m'=>self::PAVEMENT_EDGE_EPSILON_M,
-                'method'=>'Native terrain by default; replace only measured pavement gaps or intrusions plus a native-matching transition ring; no pavement changes'];
-            $originalLayers=$layers;if($layers!=="")$layers[0]=$layers[0];
+                'slender_triangles'=>0,'triangles_over_45_degrees'=>0,
+                'method'=>'Shared pavement contact for medians and shoulders. Keep fitting native cells; triangulate remaining gaps with joined edges, graded transitions and shared normals.'];
+            $originalLayers=$layers;
             // Decide from the final shaped/quantized terrain, not road class or the
             // presence of curves/ramps elsewhere. Inspect exposed union boundaries:
             // internal pavement tessellation edges are not roadside terrain.
             $candidates=str_repeat("\0",$n*$n);$required=$candidates;$at=0;
             foreach($tiles as $tileKey=>$tileIds){
-                foreach(self::cells($geometry,$tileIds,$tileKey,$tileColumns,$n,$step,$blend) as $key=>$triangles){
+                foreach(self::cells($geometry,$tileIds,$tileKey,$tileColumns,$n,$step,$blend) as $key=>[$triangles]){
                     if(++$at%100===0)$progress(null);
                     if(($originalLayers[$key]??"\0")==="\xff"){$report['existing_hole_cells_skipped']++;continue;}
                     $candidates[$key]="\1";$report['inspected_cells']++;
@@ -67,68 +68,31 @@ final class BeamRoadGround
             $report['native_cells_retained']=$report['inspected_cells']-$selectedCount;
             unset($required,$candidates);
             if(!$selectedCount)return ['files'=>[],'materials'=>[],'layers'=>$layers,'report'=>$report];
-            $batch=0;
-            $flush=static function()use(&$vertices,&$faces,&$files,&$materials,&$part,&$batch,&$report,$classification,$raster,$style,$prefix,$path,$put,$progress):void{
-                if(!$faces)return;
-                $report['minimum_face_batch']=min($report['minimum_face_batch']??count($faces),count($faces));$report['maximum_face_batch']=max($report['maximum_face_batch'],count($faces));
-                $input=['vertices'=>$vertices,'faces'=>$faces];$vertices=[];$faces=[];
-                $ground=BeamGroundMaterials::prepare($input,$classification,$raster,$style,$prefix,$path,$progress);unset($input);
-                $files=array_merge($files,BeamGroundMaterials::write($ground,'art/terrains/road-ground-'.$part++.'.dae',$put));
-                $materials+=$ground['materials'];unset($ground);$batch=self::faceBatch();
-            };
-            $at=0;
-            foreach(array_keys($tiles) as $tileKey){
-                $tileIds=$tiles[$tileKey];unset($tiles[$tileKey]);
-                foreach(self::cells($geometry,$tileIds,$tileKey,$tileColumns,$n,$step,$blend,$selected) as $key=>$triangles){
-                    if(++$at%100===0)$progress(null);
-                    $pieces=self::cutCell(self::corners($key,$raster,$origin,$heightRange),$triangles,false)['pieces'];
-                    $height=static function(array $p)use($triangles,$raster,$origin,$heightRange,$blend,$selected,$step,$n):float{
-                        $native=BeamMedianSurface::nativeHeight($raster,$p[0],$p[1],$origin,$heightRange);
-                        // Every boundary with retained native/tunnel/median ground
-                        // matches its quantized height; core cells retain exact contact.
-                        if(self::boundary($p,$selected,$n,$step))return $native;
-                        $selectionWeight=self::weight($p,$selected,$n,$step);
-                        $nearest=INF;$sum=0.;$weights=0.;$edgeTarget=null;
-                        foreach($triangles as $tri){
-                            $best=INF;$z=0.;
-                            foreach([0,1,2] as $i){
-                                $a=$tri[$i];$b=$tri[($i+1)%3];$dx=$b[0]-$a[0];$dy=$b[1]-$a[1];$len=$dx*$dx+$dy*$dy;if($len<1e-12)continue;
-                                $t=max(0.,min(1.,(($p[0]-$a[0])*$dx+($p[1]-$a[1])*$dy)/$len));$d=hypot($p[0]-$a[0]-$t*$dx,$p[1]-$a[1]-$t*$dy);
-                                if($d<$best){$best=$d;$z=$a[2]+$t*($b[2]-$a[2])-.05;}
-                            }
-                            if($best<=self::PAVEMENT_EDGE_EPSILON_M){$edgeTarget=$edgeTarget===null?$z:min($edgeTarget,$z);continue;}
-                            if($best>$blend)continue;$w=(1-$best/$blend)**2/max(.0001,$best*$best);$sum+=$w*$z;$weights+=$w;$nearest=min($nearest,$best);
-                        }
-                        // Only the actual outer boundary is pinned to native ground.
-                        // Fading pavement contact through the whole adjacent cell
-                        // would reopen a gap beside a retained/structure-owned cell.
-                        if($edgeTarget!==null)return $edgeTarget;
-                        if(!$weights)return $native;$fade=max(0.,1-$nearest/$blend);$fade=$fade*$fade*(3-2*$fade)*$selectionWeight;
-                        return $native*(1-$fade)+$sum/$weights*$fade;
-                    };
-                    foreach($pieces as $piece)for($i=1;$i<count($piece)-1;$i++){
-                        $tri=[$piece[0],$piece[$i],$piece[$i+1]];if(abs(BeamPolygon::cross(...$tri))<1e-8)continue;
-                        if($batch===0)$batch=self::faceBatch();
-                        $face=[];foreach($tri as $p){$p[2]=$height($p);$face[]=count($vertices);$vertices[]=$p;}$faces[]=$face;$report['triangles']++;
-                        if(count($faces)>=$batch)$flush();
-                    }
-                    $layers[$key]="\xff";$report['replacement_cells']++;
+            foreach($tiles as $tileKey=>$tileIds){
+                $progress(null);
+                $tile=self::patch($geometry,$tileIds,$tileKey,$tileColumns,$raster,$origin,$heightRange,$blend,$selected,$layers,$report,$progress);
+                $batch=self::faceBatch();
+                foreach(array_chunk($tile['faces'],$batch) as $faces){
+                    $report['minimum_face_batch']=min($report['minimum_face_batch']??count($faces),count($faces));$report['maximum_face_batch']=max($report['maximum_face_batch'],count($faces));
+                    $ground=BeamGroundMaterials::prepare(['vertices'=>$tile['vertices'],'normals'=>$tile['normals'],'faces'=>$faces],$classification,$raster,$style,$prefix,$path,$progress);
+                    $files=array_merge($files,BeamGroundMaterials::write($ground,'art/terrains/road-ground-'.$part++.'.dae',$put));
+                    $materials+=$ground['materials'];unset($ground);
                 }
-                unset($tileIds,$triangles,$height,$pieces,$piece,$tri,$face);$flush();
+                unset($tile);
             }
-            $flush();return ['files'=>$files,'materials'=>$materials,'layers'=>$layers,'report'=>$report];
+            return ['files'=>$files,'materials'=>$materials,'layers'=>$layers,'report'=>$report];
         }finally{fclose($geometry);}
     }
     /** Read one compact tile at a time; the selection pass never retains whole-map geometry. */
-    private static function cells($geometry,string $tileIds,int $tileKey,int $tileColumns,int $n,float $step,float $blend,?string $selected=null): \Generator
+    private static function cells($geometry,string $tileIds,int $tileKey,int $tileColumns,int $n,float $step,float $blend,?string $selected=null,int $halo=0): \Generator
     {
         $tx=$tileKey%$tileColumns;$ty=intdiv($tileKey,$tileColumns);$cells=[];$packed='';$local=0;
         for($offset=0;$offset<strlen($tileIds);$offset+=4){
             $id=unpack('V',substr($tileIds,$offset,4))[1];
-            if(fseek($geometry,$id*72)!==0||strlen($bytes=fread($geometry,72))!==72)throw new \RuntimeException('Cannot read terrain refinement workspace.');
-            $v=array_values(unpack('d*',$bytes));$packed.=$bytes;$xs=[$v[0],$v[3],$v[6]];$ys=[$v[1],$v[4],$v[7]];$margin=$blend+$step;
-            $loX=max($tx*self::TILE_CELLS,(int)floor((min($xs)-$margin)/$step));$hiX=min($n-2,($tx+1)*self::TILE_CELLS-1,(int)floor((max($xs)+$margin)/$step));
-            $loY=max($ty*self::TILE_CELLS,(int)floor((min($ys)-$margin)/$step));$hiY=min($n-2,($ty+1)*self::TILE_CELLS-1,(int)floor((max($ys)+$margin)/$step));
+            if(fseek($geometry,$id*self::TRIANGLE_BYTES)!==0||strlen($bytes=fread($geometry,self::TRIANGLE_BYTES))!==self::TRIANGLE_BYTES)throw new \RuntimeException('Cannot read terrain refinement workspace.');
+            $v=array_values(unpack('d9/Vsource',$bytes));$packed.=$bytes;$xs=[$v[0],$v[3],$v[6]];$ys=[$v[1],$v[4],$v[7]];$margin=$blend;
+            $loX=max(0,$tx*self::TILE_CELLS-$halo,(int)floor((min($xs)-$margin)/$step));$hiX=min($n-2,($tx+1)*self::TILE_CELLS-1+$halo,(int)floor((max($xs)+$margin)/$step));
+            $loY=max(0,$ty*self::TILE_CELLS-$halo,(int)floor((min($ys)-$margin)/$step));$hiY=min($n-2,($ty+1)*self::TILE_CELLS-1+$halo,(int)floor((max($ys)+$margin)/$step));
             $entry=pack('V',$local++);
             for($y=$loY;$y<=$hiY;$y++)for($x=$loX;$x<=$hiX;$x++){
                 $key=$y*$n+$x;if($selected!==null&&$selected[$key]!=="\1")continue;$cells[$key]=($cells[$key]??'').$entry;
@@ -136,15 +100,15 @@ final class BeamRoadGround
         }
         ksort($cells);
         foreach(array_keys($cells) as $key){
-            $ids=$cells[$key];unset($cells[$key]);$triangles=[];
-            foreach(unpack('V*',$ids) as $id){$v=array_values(unpack('d*',substr($packed,$id*72,72)));$triangles[]=[array_slice($v,0,3),array_slice($v,3,3),array_slice($v,6,3)];}
-            yield $key=>$triangles;
+            $ids=$cells[$key];unset($cells[$key]);$triangles=[];$sourceIds=[];
+            foreach(unpack('V*',$ids) as $id){$v=array_values(unpack('d9/Vsource',substr($packed,$id*self::TRIANGLE_BYTES,self::TRIANGLE_BYTES)));$triangles[]=[array_slice($v,0,3),array_slice($v,3,3),array_slice($v,6,3)];$sourceIds[]=$v[9];}
+            yield $key=>[$triangles,$sourceIds];
         }
     }
     private static function corners(int $key,BeamRaster $raster,float $origin,float $heightRange): array
     {
         $n=$raster->size;$step=$raster->side/$n;$x=$key%$n;$y=intdiv($key,$n);$corners=[];
-        foreach([[0,0],[1,0],[1,1],[0,1]] as [$dx,$dy])$corners[]=[($x+$dx)*$step,($y+$dy)*$step,BeamMedianSurface::nativeCell($raster,$x+$dx,$y+$dy,$origin,$heightRange)];
+        foreach([[0,0],[1,0],[1,1],[0,1]] as [$dx,$dy])$corners[]=[($x+$dx)*$step,($y+$dy)*$step,$raster->nativeVertex($x+$dx,$y+$dy,$origin,$heightRange)];
         return $corners;
     }
     private static function nativeAt(array $p,array $corners): float
@@ -200,17 +164,194 @@ final class BeamRoadGround
         }
         return $selected;
     }
-    private static function weight(array $p,string $selected,int $n,float $step): float
+
+    private static function patch($geometry,string $tileIds,int $tileKey,int $tileColumns,BeamRaster $raster,float $origin,float $heightRange,float $blend,string $selected,string &$layers,array &$report,callable $progress): array
     {
-        $gx=max(0.,min($n-1.,$p[0]/$step));$gy=max(0.,min($n-1.,$p[1]/$step));$x=min($n-2,(int)floor($gx));$y=min($n-2,(int)floor($gy));$weights=[];
-        foreach([[0,0],[1,0],[1,1],[0,1]] as [$dx,$dy]){
-            $inside=true;
-            for($iy=$y+$dy-1;$iy<=$y+$dy;$iy++)for($ix=$x+$dx-1;$ix<=$x+$dx;$ix++)
-                if($ix>=0&&$iy>=0&&$ix<$n-1&&$iy<$n-1&&$selected[$iy*$n+$ix]!=="\1")$inside=false;
-            $weights[]=$inside?1.:0.;
+        $n = $raster->size;
+        $step = $raster->side / $n;
+        $left = ($tileKey % $tileColumns) * self::TILE_CELLS;
+        $bottom = intdiv($tileKey, $tileColumns) * self::TILE_CELLS;
+        $vertices = $faces = $normals = [];
+        for ($y = $bottom; $y < min($n - 1, $bottom + self::TILE_CELLS); $y++) {
+            if (str_contains(substr($selected, $y * $n + $left, min(self::TILE_CELLS, $n - 1 - $left)), "\1")) break;
         }
-        $tx=$gx-$x;$ty=$gy-$y;$w=(1-$ty)*((1-$tx)*$weights[0]+$tx*$weights[1])+$ty*((1-$tx)*$weights[3]+$tx*$weights[2]);
-        return $w*$w*(3-2*$w);
+        if ($y >= min($n - 1, $bottom + self::TILE_CELLS)) return compact('vertices', 'faces', 'normals');
+
+        $pieces = $seams = $stations = [];
+        $cellCount = 0;
+        foreach (self::cells($geometry, $tileIds, $tileKey, $tileColumns, $n, $step, $blend, $selected, 2) as $key => [$triangles]) {
+            if (++$cellCount % 50 === 0) $progress(null);
+            $corners = self::corners($key, $raster, $origin, $heightRange);
+            $pieces[$key] = self::cutCell($corners, $triangles, false)['pieces'];
+            $points = [];
+            foreach ($pieces[$key] as $polygon) foreach ($polygon as $point) $points[BeamGroundMesh::key($point)] = array_slice($point, 0, 2);
+            foreach ($triangles as $triangle) foreach ($triangle as $point) {
+                if ($point[0] < $corners[0][0] - 1e-7 || $point[0] > $corners[2][0] + 1e-7
+                    || $point[1] < $corners[0][1] - 1e-7 || $point[1] > $corners[2][1] + 1e-7) continue;
+                $stations[$key][BeamGroundMesh::key($point)] = array_slice($point, 0, 2);
+            }
+            foreach ($points + ($stations[$key] ?? []) as $id => $point) {
+                if (abs($point[0] - $corners[0][0]) <= 1e-7) $seams['x'][$key][$id] = $point;
+                if (abs($point[0] - $corners[2][0]) <= 1e-7) $seams['x'][$key + 1][$id] = $point;
+                if (abs($point[1] - $corners[0][1]) <= 1e-7) $seams['y'][$key][$id] = $point;
+                if (abs($point[1] - $corners[2][1]) <= 1e-7) $seams['y'][$key + $n][$id] = $point;
+            }
+        }
+
+        $lookup = [];
+        $reach = (int) ceil($blend / $step);
+        foreach (self::cells($geometry, $tileIds, $tileKey, $tileColumns, $n, $step, $blend, $selected, 1) as $key => [$triangles, $sources]) {
+            if (++$cellCount % 50 === 0) $progress(null);
+            $x = $key % $n;
+            $y = intdiv($key, $n);
+            $core = $x >= $left && $x < $left + self::TILE_CELLS && $y >= $bottom && $y < $bottom + self::TILE_CELLS;
+            if ($core) {
+                $layers[$key] = "\xff";
+                $report['replacement_cells']++;
+            }
+            if (!$pieces[$key]) continue;
+            $neighbors = [];
+            for ($ny = max(0, $y - $reach); $ny <= min($n - 2, $y + $reach); $ny++) {
+                for ($nx = max(0, $x - $reach); $nx <= min($n - 2, $x + $reach); $nx++) {
+                    if ($selected[$ny * $n + $nx] !== "\1") $neighbors[] = [$nx * $step, $ny * $step];
+                }
+            }
+            $height = static fn(array $p): float => self::patchHeight($p, $triangles, $sources, $raster, $origin, $heightRange, $blend, $neighbors);
+            $edgePoints = ($seams['x'][$key] ?? []) + ($seams['x'][$key + 1] ?? []) + ($seams['y'][$key] ?? []) + ($seams['y'][$key + $n] ?? []);
+            foreach (BeamGroundMesh::triangulate($pieces[$key], $edgePoints, $height, $stations[$key] ?? []) as $triangle) {
+                $face = [];
+                foreach ($triangle as $point) {
+                    $id = BeamGroundMesh::key($point);
+                    if (!isset($lookup[$id])) {
+                        $lookup[$id] = count($vertices);
+                        $vertices[] = $point;
+                        $normals[] = [0., 0., 0.];
+                    }
+                    $face[] = $lookup[$id];
+                }
+                if (count(array_unique($face)) !== 3) continue;
+                [$a, $b, $c] = array_map(static fn($id) => $vertices[$id], $face);
+                $u = [$b[0] - $a[0], $b[1] - $a[1], $b[2] - $a[2]];
+                $v = [$c[0] - $a[0], $c[1] - $a[1], $c[2] - $a[2]];
+                $normal = [$u[1] * $v[2] - $u[2] * $v[1], $u[2] * $v[0] - $u[0] * $v[2], $u[0] * $v[1] - $u[1] * $v[0]];
+                if ($normal[2] <= 1e-8) continue;
+                foreach ($face as $id) for ($axis = 0; $axis < 3; $axis++) $normals[$id][$axis] += $normal[$axis];
+                if (!$core) continue;
+                $faces[] = $face;
+                $report['triangles']++;
+                $longest2 = max($u[0] ** 2 + $u[1] ** 2, $v[0] ** 2 + $v[1] ** 2, ($u[0] - $v[0]) ** 2 + ($u[1] - $v[1]) ** 2);
+                $report['slender_triangles'] += (int) ($longest2 / $normal[2] > 100);
+                $report['triangles_over_45_degrees'] += (int) (hypot($normal[0], $normal[1]) > $normal[2]);
+            }
+        }
+        foreach ($normals as $id => &$normal) {
+            $point = $vertices[$id];
+            if (self::boundary($point, $selected, $n, $step)) $normal = self::nativeNormal($point, $raster, $origin, $heightRange);
+            $length = sqrt($normal[0] ** 2 + $normal[1] ** 2 + $normal[2] ** 2);
+            $normal = $length > 1e-10 ? [$normal[0] / $length, $normal[1] / $length, $normal[2] / $length] : [0., 0., 1.];
+        }
+        unset($normal);
+        return compact('vertices', 'faces', 'normals');
+    }
+
+    private static function patchHeight(array $p,array $triangles,array $sources,BeamRaster $raster,float $origin,float $heightRange,float $blend,array $nativeCells): float
+    {
+        $native = $raster->nativeHeight($p[0], $p[1], $origin, $heightRange);
+        $step = $raster->side / $raster->size;
+        $distanceToNative = $blend;
+        foreach ($nativeCells as [$x, $y]) {
+            $distanceToNative = min($distanceToNative, hypot(max(0., $x - $p[0], $p[0] - $x - $step), max(0., $y - $p[1], $p[1] - $y - $step)));
+        }
+        // Keep the exact height of retained terrain, including tunnel-owned cells.
+        if ($distanceToNative <= 1e-7) return $native;
+
+        $nearest = [];
+        $edge = null;
+        foreach ($triangles as $id => $triangle) {
+            $source = $sources[$id];
+            for ($i = 0; $i < 3; $i++) {
+                $a = $triangle[$i];
+                $b = $triangle[($i + 1) % 3];
+                $dx = $b[0] - $a[0];
+                $dy = $b[1] - $a[1];
+                $length2 = $dx * $dx + $dy * $dy;
+                if ($length2 < 1e-12) continue;
+                $t = max(0., min(1., (($p[0] - $a[0]) * $dx + ($p[1] - $a[1]) * $dy) / $length2));
+                $vx = $a[0] + $t * $dx - $p[0];
+                $vy = $a[1] + $t * $dy - $p[1];
+                $distance2 = $vx * $vx + $vy * $vy;
+                if ($distance2 >= $blend * $blend) continue;
+                $z = $a[2] + $t * ($b[2] - $a[2]) - self::EDGE_CLEARANCE_M;
+                if ($distance2 <= self::PAVEMENT_EDGE_EPSILON_M ** 2) {
+                    $edge = $edge === null ? $z : min($edge, $z);
+                    continue;
+                }
+                if ($distance2 > ($nearest[$source][0] ?? INF)) continue;
+                if (isset($nearest[$source]) && $distance2 === $nearest[$source][0] && $z >= $nearest[$source][1]) continue;
+                $nearest[$source] = [$distance2, $z, $vx, $vy];
+            }
+        }
+        if ($edge !== null) return $edge;
+        if (!$nearest) return $native;
+        $constraints = [];
+        $distanceToRoad = INF;
+        $weightedHeight = $totalWeight = 0.;
+        foreach ($nearest as [$d2, $z, $vx, $vy]) {
+            $distance = sqrt($d2);
+            // Fade the road-to-native height difference and carry the existing
+            // ground slope into the join.
+            $weight = (1 - $distance / $blend) ** 2 / $distance;
+            $contactHeight = $raster->nativeHeight($p[0] + $vx, $p[1] + $vy, $origin, $heightRange);
+            $weightedHeight += $weight * ($native + $z - $contactHeight);
+            $totalWeight += $weight;
+            $distanceToRoad = min($distanceToRoad, $distance);
+            $constraints[] = [$distance, $z, $vx, $vy];
+        }
+        $target = $weightedHeight / $totalWeight;
+        $influence = self::smooth(1 - $distanceToRoad / $blend);
+        // Across a narrow gap, carry the cross slope between facing edges instead
+        // of pulling the middle of the median back down to the old heightfield.
+        if (count($constraints) >= 2) {
+            usort($constraints, static fn($a,$b) => $a <=> $b);
+            [$d1, $z1, $x1, $y1] = $constraints[0];
+            [$d2, $z2, $x2, $y2] = $constraints[1];
+            $span = $d1 + $d2;
+            if ($span < $blend) {
+                $opposition = -($x1 * $x2 + $y1 * $y2) / ($d1 * $d2);
+                $across = self::smooth(2 * $opposition - 1) * self::smooth(2 * (1 - $span / $blend));
+                $target += $across * (($z1 * $d2 + $z2 * $d1) / $span - $target);
+                $influence += $across * (1 - $influence);
+            }
+        }
+        // Even an isolated cell has a continuous transition from road to native
+        // ground. Pinning its four corners alone would leave a ledge at the edge.
+        $influence *= 1 - (1 - $distanceToNative / $blend) ** 2 * (1 - self::smooth($distanceToNative / ($distanceToRoad + $distanceToNative)));
+        return $native + $influence * ($target - $native);
+    }
+
+    private static function smooth(float $t): float
+    {
+        $t = max(0., min(1., $t));
+        return $t * $t * (3 - 2 * $t);
+    }
+
+    private static function nativeNormal(array $p,BeamRaster $raster,float $origin,float $heightRange): array
+    {
+        $step = $raster->side / $raster->size;
+        $x = $p[0] / $step;
+        $y = $p[1] / $step;
+        $ix = (int) floor($x);
+        $iy = (int) floor($y);
+        $dx = $dy = 0.;
+        $height = static fn($x,$y) => $raster->nativeVertex($x, $y, $origin, $heightRange);
+        for ($j = 0; $j <= 1; $j++) for ($i = 0; $i <= 1; $i++) {
+            $weight = ($i ? $x - $ix : 1 - $x + $ix) * ($j ? $y - $iy : 1 - $y + $iy) / (2 * $step);
+            $cx = $ix + $i;
+            $cy = $iy + $j;
+            $dx += $weight * ($height($cx + 1, $cy) - $height($cx - 1, $cy));
+            $dy += $weight * ($height($cx, $cy + 1) - $height($cx, $cy - 1));
+        }
+        return [-$dx, -$dy, 1.];
     }
     /** Pin shared grid edges, not the entire interior of a cell whose corners are pinned. */
     private static function boundary(array $p,string $selected,int $n,float $step): bool

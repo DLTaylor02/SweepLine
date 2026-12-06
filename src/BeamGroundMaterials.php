@@ -19,11 +19,11 @@ final class BeamGroundMaterials
     }
     public static function prepare(array $surface,string $layers,BeamRaster $raster,string $style,string $prefix,string $path,callable $progress): array
     {
-        $step=$raster->side/$raster->size;$n=$raster->size;$vertices=[];$faces=[];$uv=[];$detail=[];$names=[];$materials=[];$lookup=[];$baseUv=[];$detailUv=[];
-        $emit=static function(array $tri,int $layer)use(&$vertices,&$faces,&$uv,&$detail,&$names,&$materials,&$lookup,&$baseUv,&$detailUv,$prefix,$path,$style,$step,$raster){
-            $faceIds=[];foreach($tri as $p){$key=implode(',',array_map(static fn($v)=>sprintf('%.7F',$v),$p));if(!isset($lookup[$key])){$lookup[$key]=count($vertices);$vertices[]=$p;}$faceIds[]=$lookup[$key];}$faces[]=$faceIds;
+        $step=$raster->side/$raster->size;$n=$raster->size;$vertices=[];$faces=[];$normals=[];$uv=[];$detail=[];$names=[];$materials=[];$lookup=[];$baseUv=[];$detailUv=[];
+        $emit=static function(array $tri,int $layer,array $smoothNormals)use(&$vertices,&$faces,&$normals,&$uv,&$detail,&$names,&$materials,&$lookup,&$baseUv,&$detailUv,$prefix,$path,$style,$step,$raster){
+            $faceIds=[];foreach($tri as $corner=>$p){$key=implode(',',array_map(static fn($v)=>sprintf('%.7F',$v),$p));if(!isset($lookup[$key])){$lookup[$key]=count($vertices);$vertices[]=$p;if($smoothNormals)$normals[$lookup[$key]]=$smoothNormals[$corner];}$faceIds[]=$lookup[$key];}$faces[]=$faceIds;
             $a=$tri[0];$b=$tri[1];$c=$tri[2];$u=[$b[0]-$a[0],$b[1]-$a[1],$b[2]-$a[2]];$v=[$c[0]-$a[0],$c[1]-$a[1],$c[2]-$a[2]];
-            $normal=[abs($u[1]*$v[2]-$u[2]*$v[1]),abs($u[2]*$v[0]-$u[0]*$v[2]),abs($u[0]*$v[1]-$u[1]*$v[0])];$axis=array_search(max($normal),$normal,true);
+            $normal=[abs($u[1]*$v[2]-$u[2]*$v[1]),abs($u[2]*$v[0]-$u[0]*$v[2]),abs($u[0]*$v[1]-$u[1]*$v[0])];$axis=$smoothNormals?2:array_search(max($normal),$normal,true);
             $faceUv=[];$faceDetail=[];
             foreach($faceIds as $id){$p=$vertices[$id];$baseUv[$id]??=[$p[0]/$raster->side,$p[1]/$raster->side];$detailUv[$axis][$id]??=match($axis){0=>[$p[1],$p[2]],1=>[$p[0],$p[2]],default=>[$p[0],$p[1]]};$faceUv[]=$baseUv[$id];$faceDetail[]=$detailUv[$axis][$id];}
             $uv[]=$faceUv;$detail[]=$faceDetail;
@@ -31,13 +31,14 @@ final class BeamGroundMaterials
         };
         foreach($surface['faces'] as $i=>$face){
             if($i%100===0)$progress(null);$tri=array_map(static fn($id)=>$surface['vertices'][$id],$face);
+            $smoothNormals=empty($surface['normals'])?[]:array_map(static fn($id)=>$surface['normals'][$id],$face);
             if(abs(BeamPolygon::cross(...$tri))<1e-9){
                 $x=max(0,min($n-1,(int)floor(array_sum(array_column($tri,0))/3/$step)));$y=max(0,min($n-1,(int)floor(array_sum(array_column($tri,1))/3/$step)));
-                $layer=ord($layers[$y*$n+$x]??chr(5));$emit($tri,$layer<count(BeamTerrain::PALETTE)?$layer:5);continue;
+                $layer=ord($layers[$y*$n+$x]??chr(5));$emit($tri,$layer<count(BeamTerrain::PALETTE)?$layer:5,$smoothNormals);continue;
             }
             $cx=max(0,min($n-1,(int)floor(array_sum(array_column($tri,0))/3/$step)));$cy=max(0,min($n-1,(int)floor(array_sum(array_column($tri,1))/3/$step)));
             if(min(array_column($tri,0))>=$cx*$step-1e-6&&max(array_column($tri,0))<=($cx+1)*$step+1e-6&&min(array_column($tri,1))>=$cy*$step-1e-6&&max(array_column($tri,1))<=($cy+1)*$step+1e-6){
-                $layer=ord($layers[$cy*$n+$cx]??chr(5));$emit($tri,$layer<count(BeamTerrain::PALETTE)?$layer:5);continue;
+                $layer=ord($layers[$cy*$n+$cx]??chr(5));$emit($tri,$layer<count(BeamTerrain::PALETTE)?$layer:5,$smoothNormals);continue;
             }
             for($y=max(0,(int)floor(min(array_column($tri,1))/$step));$y<=min($n-2,(int)floor(max(array_column($tri,1))/$step));$y++)
             for($x=max(0,(int)floor(min(array_column($tri,0))/$step));$x<=min($n-2,(int)floor(max(array_column($tri,0))/$step));$x++){
@@ -46,15 +47,21 @@ final class BeamGroundMaterials
                 foreach([[0,1,2],[0,2,3]] as $ids){
                     $poly=BeamTerrainContact::clip(array_map(static fn($p)=>array_slice($p,0,2),$tri),array_map(static fn($id)=>$cell[$id],$ids));
                     for($j=1;$j<count($poly)-1;$j++){
-                        $out=[];foreach([$poly[0],$poly[$j],$poly[$j+1]] as $p){$w=BeamTerrainContact::weights($p,$tri);$z=0.;foreach($w as $k=>$weight)$z+=$weight*$tri[$k][2];$out[]=[$p[0],$p[1],$z];}
+                        $out=[];$outNormals=[];
+                        foreach([$poly[0],$poly[$j],$poly[$j+1]] as $p){
+                            $w=BeamTerrainContact::weights($p,$tri);$z=0.;$normal=[0.,0.,0.];
+                            foreach($w as $k=>$weight){$z+=$weight*$tri[$k][2];if($smoothNormals)for($axis=0;$axis<3;$axis++)$normal[$axis]+=$weight*$smoothNormals[$k][$axis];}
+                            $out[]=[$p[0],$p[1],$z];
+                            if($smoothNormals){$length=sqrt($normal[0]**2+$normal[1]**2+$normal[2]**2)?:1.;$outNormals[]=[$normal[0]/$length,$normal[1]/$length,$normal[2]/$length];}
+                        }
                         if(abs(BeamPolygon::cross(...$out))<1e-9)continue;
                         if(count($faces)>250000)throw new \RuntimeException('Replacement terrain material refinement exceeds its triangle budget.');
-                        $emit($out,$layer);
+                        $emit($out,$layer,$outNormals);
                     }
                 }
             }
         }
-        return ['vertices'=>$vertices,'faces'=>$faces,'uv'=>$uv,'detail_uv'=>$detail,'face_materials'=>$names,'materials'=>$materials,
+        return ['vertices'=>$vertices,'faces'=>$faces,'normals'=>$normals,'uv'=>$uv,'detail_uv'=>$detail,'face_materials'=>$names,'materials'=>$materials,
             'report'=>['triangles'=>count($faces),'layers'=>array_keys($materials),'method'=>'Native classification grid, shared palette/aerial tint, shared stock PBR detail with world-scale UVs']];
     }
     public static function batchSize(?string $setting=null,?int $used=null): int
@@ -73,7 +80,7 @@ final class BeamGroundMaterials
         $emit=static function()use(&$faces,&$files,&$part,$surface,$file,$put):void{
             if(!$faces)return;
             $name=$part?substr($file,0,-4).'-'.$part.'.dae':$file;
-            $put($name,BeamAssets::mesh($surface['vertices'],$faces,array_key_first($surface['materials'])??'terrain',$surface['uv'],$surface['face_materials'],$surface['detail_uv']));
+            $put($name,BeamAssets::mesh($surface['vertices'],$faces,array_key_first($surface['materials'])??'terrain',$surface['uv'],$surface['face_materials'],$surface['detail_uv'],$surface['normals']??[]));
             $files[]=$name;$part++;$faces=[];
         };
         foreach($surface['faces'] as $id=>$face){$faces[$id]=$face;if(count($faces)>=$batch)$emit();}
@@ -81,6 +88,6 @@ final class BeamGroundMaterials
     }
     public static function xml(array $surface): string
     {
-        return BeamAssets::mesh($surface['vertices'],$surface['faces'],array_key_first($surface['materials'])??'terrain',$surface['uv'],$surface['face_materials'],$surface['detail_uv']);
+        return BeamAssets::mesh($surface['vertices'],$surface['faces'],array_key_first($surface['materials'])??'terrain',$surface['uv'],$surface['face_materials'],$surface['detail_uv'],$surface['normals']??[]);
     }
 }

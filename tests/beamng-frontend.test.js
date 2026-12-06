@@ -90,6 +90,12 @@ async function testBeamControls(source){
   const bankingPanel=bankedRow.children[1].children[6];
   check(!bankingPanel.hidden&&bankingPanel.tag==='details'&&bankingPanel.children[0].textContent==='Banking details (3)','Banking limitations have a separate expandable panel');
   check(['Acquisition limited:','Metadata unverified:','Crown unsupported:'].every(label=>bankingPanel.children[1].textContent.includes(label)),'UI distinguishes resource, metadata and cross-section shape limitations');
+  tasks.length=0;
+  window.sweeplineRequest=async()=>({id:'e'.repeat(32),status:'complete',download_url:'/existing.zip',progress:'Map ready'});
+  const reusedRow=new Element('div');window.sweeplineBeamExport(reusedRow,{id:99});
+  await reusedRow.children[0].onclick({preventDefault(){}});
+  check(reusedRow.children[0].textContent==='Download BeamNG'&&reusedRow.children[0].href==='/existing.zip'
+    &&reusedRow.children[1].children[0].hidden&&tasks.length===0,'An existing map goes directly to download without polling generation');
   return checks;
 }
 if(typeof require==="function"&&require.main===module){testBeamControls(require("fs").readFileSync(require("path").join(__dirname,"../public/assets/beamng.js"),"utf8")).then(n=>console.log(n+" BeamNG frontend checks passed")).catch(e=>{console.error(e);process.exitCode=1;});}

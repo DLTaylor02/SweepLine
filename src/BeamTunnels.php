@@ -165,7 +165,7 @@ final class BeamTunnels
         $terrainVertices=[];$terrainFaces=[];$terrainUv=[];$counter=0;$floorPieces=0;$walls=[];
         foreach($cells as $key=>$ids){
             if(++$counter%100===0)$progress(null);$x=$key%$n;$y=intdiv($key,$n);$layers[$key]=chr(255);$corners=[];
-            foreach([[0,0],[1,0],[1,1],[0,1]] as [$ox,$oy]){$wx=($x+$ox)*$step;$wy=($y+$oy)*$step;$corners[]=[$wx,$wy,BeamMedianSurface::nativeCell($raster,$x+$ox,$y+$oy,$origin,$heightRange),$wx/$raster->side,$wy/$raster->side];}
+            foreach([[0,0],[1,0],[1,1],[0,1]] as [$ox,$oy]){$wx=($x+$ox)*$step;$wy=($y+$oy)*$step;$corners[]=[$wx,$wy,$raster->nativeVertex($x+$ox,$y+$oy,$origin,$heightRange),$wx/$raster->side,$wy/$raster->side];}
             foreach([[$corners[0],$corners[1],$corners[2]],[$corners[0],$corners[2],$corners[3]]] as $triangle){
                 $pieces=[$triangle];foreach(array_unique($ids) as $id){
                     $next=[];foreach($pieces as $piece){

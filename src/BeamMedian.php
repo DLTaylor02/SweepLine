@@ -85,32 +85,12 @@ final class BeamMedian
         $track['median_alignment']=['adjusted_samples'=>$changed,'maximum_outward_shift_m'=>$maximum,'limited_samples'=>$limited,'estimated'=>true];
         return $track;
     }
-    /** Fit median-edge support on the native grid; caller rechecks exact pavement clearance. */
-    public static function fitEdges(array $targets,BeamRaster $raster,float $origin,string $protected,string $holes,callable $progress): array
-    {
-        $n=$raster->size;$step=$raster->side/$n;$changed=[];$maximum=0.;$skipped=0;
-        foreach($targets as $i=>$point){
-            if($i%100===0)$progress(null);
-            $gx=$point[0]/$step;$gy=$point[1]/$step;$x=(int)floor($gx);$y=(int)floor($gy);
-            if($x<0||$y<0||$x>=$n-1||$y>=$n-1||($holes[$y*$n+$x]??"\0")==="\xff"){$skipped++;continue;}
-            $tx=$gx-$x;$ty=$gy-$y;$weights=[(1-$tx)*(1-$ty),$tx*(1-$ty),(1-$tx)*$ty,$tx*$ty];
-            $corners=[[$x,$y],[$x+1,$y],[$x,$y+1],[$x+1,$y+1]];$norm=0.;
-            foreach($corners as $k=>[$cx,$cy])if(($protected[$cy*$n+$cx]??"\0")==="\0")$norm+=$weights[$k]**2;
-            $delta=$point[2]+$origin-0.05-$raster->height($point[0],$point[1]);
-            if($delta<=0.05)continue;if($norm<0.1){$skipped++;continue;}
-            foreach($corners as $k=>[$cx,$cy])if(($protected[$cy*$n+$cx]??"\0")==="\0"&&$weights[$k]>0){
-                $raise=min(0.5,$delta)*$weights[$k]/$norm;
-                $raster->put($cx,$cy,$raster->cell($cx,$cy)+$raise);$changed[$cy*$n+$cx]=true;$maximum=max($maximum,$raise);
-            }
-        }return ['raised_vertices'=>count($changed),'maximum_raise_m'=>$maximum,'protected_or_hole_contacts_skipped'=>$skipped];
-    }
-
     /** Smooth the native median and create closed divider walls for narrow median sections. */
     public static function build(array $main,array $profiles,array $tracks,array $spans,BeamRaster $raster,float $origin,string $mask,callable $progress): array
     {
-        $walls=[];$report=[];$targets=[];$step=$raster->side/$raster->size;$changed=[];
+        $walls=[];$report=[];$step=$raster->side/$raster->size;$changed=[];
         foreach($tracks as $track){
-            $pairs=self::pairs($main,$profiles,$track,$spans);foreach($pairs as $pair)if($pair['gap']>0.8&&$pair['gap']<=40){$targets[]=$pair['a'];$targets[]=$pair['b'];}$vertices=[];$faces=[];$previous=null;$wallSegments=0;
+            $pairs=self::pairs($main,$profiles,$track,$spans);$vertices=[];$faces=[];$previous=null;$wallSegments=0;
             foreach($pairs as $i=>$pair){
                 if($i%100===0)$progress(null);
                 if($previous!==null&&$i===$previous[0]+1){
@@ -168,6 +148,6 @@ final class BeamMedian
             }
             if($faces)$walls[]=['key'=>$track['name'],'vertices'=>$vertices,'faces'=>$faces];
             $report[]=['track'=>$track['name'],'paired_samples'=>count($pairs),'divider_segments'=>$wallSegments,'alignment'=>$track['median_alignment']??null];
-        }return ['walls'=>$walls,'edge_targets'=>$targets,'report'=>['tracks'=>$report,'terrain_vertices'=>count($changed),'support_padding_m'=>sqrt(2)*$step,'divider_gap_threshold_m'=>0.8,'method'=>'Estimated facing-edge medians; closed concrete divider for narrow gaps, native terrain interpolation for open gaps; structures excluded']];
+        }return ['walls'=>$walls,'report'=>['tracks'=>$report,'terrain_vertices'=>count($changed),'support_padding_m'=>sqrt(2)*$step,'divider_gap_threshold_m'=>0.8,'method'=>'Estimated facing-edge medians; closed concrete divider for narrow gaps, native terrain interpolation for open gaps; structures excluded']];
     }
 }

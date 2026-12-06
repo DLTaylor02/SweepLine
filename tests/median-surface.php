@@ -1,50 +1,82 @@
 <?php
-use SweepLine\{BeamMedianSurface,BeamJunctionBoundary,BeamRaster,BeamTerrainContact,BeamPolygon};
-$groundRaster=new BeamRaster(16,240,str_repeat(pack('g',0),256),str_repeat(chr(100),768));
-$groundMain=[[0,50,10],[50,50,11],[75,55,12],[100,50,11],[200,50,10]];
-$groundProfiles=array_fill(0,count($groundMain),['width_m'=>10.,'oneway'=>true,'legal_forward'=>true]);
-$groundReturn=[];for($x=200;$x>=0;$x-=20)$groundReturn[]=[$x,80,13];
-$groundTrack=['name'=>'generic_median','road'=>$groundReturn,'profiles'=>array_fill(0,count($groundReturn),['width_m'=>10.,'oneway'=>true,'legal_forward'=>true]),'chain'=>range(0,200,20),'bridges'=>[],'tunnels'=>[]];
-$ground=SweepLine\BeamMedianSurface::build($groundMain,$groundProfiles,[$groundTrack],[],$groundRaster,str_repeat("\0",256),'',static fn($m)=>null);
-check(count($ground['faces'])>0,'Refined median ground is produced independently of native heightfield resolution');
-$mainEdge=BeamJunctionBoundary::sections($groundMain,$groundProfiles)[2][0];$mainEdge[2]-=0.05;
-$hasVertex=static function(array $point,array $vertices):bool{foreach($vertices as $v)if(hypot($point[0]-$v[0],$point[1]-$v[1])<1e-7&&abs($point[2]-$v[2])<1e-7)return true;return false;};
-check($hasVertex($mainEdge,$ground['vertices']),'Median keeps intermediate primary edge curvature and grade vertices rather than bridging them with a chord');
-$edge=SweepLine\BeamJunctionBoundary::sections($groundReturn,$groundTrack['profiles'])[4][0];$edge[2]-=0.05;
-check($hasVertex($edge,$ground['vertices']),'Returning pavement edge meets refined terrain exactly five centimetres below pavement');
-$upward=true;foreach(BeamMedianSurface::triangles($ground) as $tri)$upward=$upward&&BeamPolygon::cross(...$tri)>1e-8;
-check($upward,'Median collision has upward top triangles only, with no vertical sidewalls or hidden caps');
-$inside=true;foreach(BeamMedianSurface::triangles($ground) as $tri){
- $center=[array_sum(array_column($tri,0))/3,array_sum(array_column($tri,1))/3];
- $hit=(new SweepLine\BeamRoadIndex([['points'=>$groundMain]]))->nearest($center,100);
- $inside=$inside&&$hit['distance']>=5-0.01&&$center[1]<=75+1e-7;
-}
-check($inside,'Refined median triangles stay outside both driving pavement footprints');
-$blocked=BeamMedianSurface::build($groundMain,$groundProfiles,[$groundTrack],[],$groundRaster,str_repeat("\1",256),'',static fn($m)=>null);
-check($blocked['faces']===[],'Refined median does not cover protected structure or side-road support');
-$tunnelTrack=$groundTrack;$tunnelTrack['tunnels']=[['start_m'=>0,'end_m'=>200]];
-$blocked=BeamMedianSurface::build($groundMain,$groundProfiles,[$tunnelTrack],[],$groundRaster,str_repeat("\0",256),'',static fn($m)=>null);
-check($blocked['faces']===[],'Refined median excludes mapped tunnel spans');
-$holes=str_repeat("\xff",256);
-$blocked=BeamMedianSurface::build($groundMain,$groundProfiles,[$groundTrack],[],$groundRaster,str_repeat("\0",256),$holes,static fn($m)=>null);
-check($blocked['faces']===[],'Refined median cannot cover actual native tunnel holes');
-$terrainHigh=new BeamRaster(16,240,str_repeat(pack('g',20),256),str_repeat(chr(100),768));
-$native=BeamTerrainContact::triangles(BeamMedianSurface::triangles($ground),$terrainHigh,0,str_repeat("\0",256),static fn($m)=>null,true);
-check($native['lowered_vertices']>0,'Native terrain is cleared below refined median ground rather than intersecting it');
-
-$reverseMain=array_reverse($groundMain);$reverseProfiles=array_reverse($groundProfiles);foreach($reverseProfiles as &$profile)$profile['legal_forward']=false;unset($profile);
-$reverseGround=BeamMedianSurface::build($reverseMain,$reverseProfiles,[$groundTrack],[],$groundRaster,str_repeat("\0",256),'',static fn($m)=>null);
-check($reverseGround['faces']&&$hasVertex($mainEdge,$reverseGround['vertices']),'Reversing selected-road orientation preserves the same physical median seam');
+use SweepLine\{BeamGroundMesh,BeamPolygon,BeamRaster,BeamRoadGround,BeamTerrainContact};
 
 (function(): void {
-    $main=[];$return=[];for($x=0;$x<=480;$x+=5)$main[]=[$x,50,10];for($x=480;$x>=0;$x-=5)$return[]=[$x,80,13];
-    $p=array_fill(0,count($main),['width_m'=>10.,'oneway'=>true,'legal_forward'=>true]);$r=new \SweepLine\BeamRaster(64,512,str_repeat(pack('g',0),4096),str_repeat(chr(100),12288));
-    $track=['name'=>'approach-fixture','road'=>$return,'profiles'=>$p,'chain'=>range(0,480,5),'bridges'=>[['start_m'=>220,'end_m'=>280]],'tunnels'=>[]];
-    $surface=\SweepLine\BeamMedianSurface::build($main,$p,[$track],[['start_m'=>200,'end_m'=>260]],$r,str_repeat("\0",4096),'',static fn($m)=>null);
-    $contact=false;$deckFilled=false;
-    foreach($surface['vertices'] as $v){if(abs($v[0]-190)<1e-7&&abs($v[1]-55)<1e-7&&abs($v[2]-9.95)<1e-7)$contact=true;if($v[0]>200.0001&&$v[0]<259.9999)$deckFilled=true;}
-    check($contact,'Median retains exact pavement contact ten metres before a bridge');
-    check(!$deckFilled,'Approach refinement never fills the actual bridge span');
-    $endContact=false;foreach($surface['vertices'] as $v)if(abs($v[0]-10)<1e-7&&abs($v[1]-55)<1e-7&&abs($v[2]-9.95)<1e-7)$endContact=true;
-    check($endContact,'Median road edges retain support while the centre fades toward native terrain');
+    $n = 40;
+    $raster = new BeamRaster($n, 400., str_repeat(pack('g', 10.), $n * $n), str_repeat(chr(100), $n * $n * 3));
+    $layers = str_repeat("\0", $n * $n);
+    $layers[9 * $n + 16] = "\2";
+    $makeRoad = static fn($y,$z,$reverse=false) => ['road'=>$reverse?[[380.,$y,$z],[20.,$y,$z]]:[[20.,$y,$z],[380.,$y,$z]],
+        'profiles'=>array_fill(0,2,['width_m'=>8.]),'spans'=>[]];
+    $main = $makeRoad(88., 10.05);
+    $return = $makeRoad(100., 10.05, true);
+    $noop = static fn($m) => null;
+    $xmls = [];
+    $put = static function($file,$xml) use (&$xmls): void { $xmls[$file] = $xml; };
+    $run = static fn($roads,$ground,$ownership) => BeamRoadGround::write($roads,$ground,0.,$ownership,$layers,'stock','fixture','/levels/test/',$put,$noop,64.);
+    $fit = $run([$main,$return],$raster,$layers);
+    check($fit['files'] === [] && $fit['layers'] === $layers && $fit['report']['native_cells_retained'] > 0, 'A fitting sub-cell median and both shoulders retain native materials and collision terrain');
+
+    $rough = clone $raster;
+    $rough->put(16, 9, 9.5);
+    $localized = $run([$main,$return],$rough,$layers);
+    check($localized['layers'][9*$n+16] === "\xff" && $localized['layers'][9*$n+4] === $layers[9*$n+4]
+        && $localized['report']['replacement_cells'] < $localized['report']['native_cells_retained'], 'A median defect replaces only failing cells and their local transition');
+
+    $return = $makeRoad(100., 11.05, true);
+    $xmls = [];
+    $refined = $run([$main,$return],$raster,$layers);
+    $matches = [];
+    $heights = [];
+    $shared = true;
+    $smooth = false;
+    $hasTileSeam = false;
+    $noPavementOverlap = true;
+    foreach ($xmls as $file=>$xml) {
+        preg_match('/id="positions-array"[^>]*>([^<]*)</',$xml,$positions);
+        preg_match('/id="normals-array"[^>]*>([^<]*)</',$xml,$normalValues);
+        $normals = array_chunk(array_map('floatval',preg_split('/\s+/',trim($normalValues[1]))),3);
+        $verts = array_chunk(array_map('floatval',preg_split('/\s+/',trim($positions[1]))),3);
+        foreach ($verts as $i=>$p) {
+            $id = BeamGroundMesh::key($p);
+            if (isset($matches[$id])) {
+                [$prevZ,$prevNormal,$prevFile] = $matches[$id];
+                $shared = $shared && abs($p[2]-$prevZ)<1e-6 && max(array_map(static fn($a,$b)=>abs($a-$b),$normals[$i],$prevNormal))<1e-6;
+                if ($prevFile !== $file && abs($p[0]-160.)<1e-6) $hasTileSeam = true;
+            }
+            $matches[$id] = [$p[2],$normals[$i],$file];
+            if ($i % 3 === 1 && $normals[$i] !== $normals[$i-1]) $smooth = true;
+        }
+        foreach (array_chunk($verts,3) as $tri) {
+            $center = array_sum(array_column($tri,1))/3;
+            $x = array_sum(array_column($tri,0))/3;
+            if ($x > 20. && $x < 380. && (($center > 84. && $center < 92.) || ($center > 96. && $center < 104.))) $noPavementOverlap = false;
+            for ($y=92;$y<=96;$y++) {
+                $weights = BeamTerrainContact::weights([169.,$y],$tri);
+                if ($weights && min($weights)>=-1e-8) $heights[$y][] = array_sum(array_map(static fn($w,$p)=>$w*$p[2],$weights,$tri));
+            }
+        }
+    }
+    $flatAcross = count($heights)===5;
+    foreach ($heights as $y=>$samples) foreach ($samples as $height) $flatAcross = $flatAcross && abs($height-(10.+.25*($y-92)))<.003;
+    check($flatAcross && $noPavementOverlap && $refined['report']['replacement_cells']>0, 'Sub-cell gap joins both road edges with a smooth collision grade and no ground over pavement');
+    check($shared && $hasTileSeam && $smooth, 'Soft vertex normals and heights agree across materials and mesh tiles');
+
+    $main['spans'] = [['start_m'=>80.,'end_m'=>220.]];
+    $return['spans'] = [['start_m'=>140.,'end_m'=>280.,'clearance_m'=>5.]];
+    $ownership = $layers;
+    $ownership[9*$n+10] = "\xff";
+    $structure = $run([$main,$return],$raster,$ownership);
+    check($structure['layers'][9*$n+10] === "\xff" && $structure['layers'][9*$n+17] === $layers[9*$n+17]
+        && $structure['report']['existing_hole_cells_skipped']>0, 'Grade-separated spans do not raise the median and tunnel ground keeps its own cells');
+
+    $thin = [[[0.,0.],[0.01,0.],[0.01,10.],[0.,10.]],[[0.01,0.],[10.,0.],[10.,10.],[0.01,10.]]];
+    $triangles = BeamGroundMesh::triangulate($thin,[],static fn($p)=>$p[0]*.25);
+    check(count($triangles)===2 && abs(array_sum(array_map(static fn($t)=>BeamPolygon::cross(...$t)/2,$triangles))-100.)<1e-8,
+        'Dissolving an artificial clipping cut removes its thin triangles without losing ground area');
+    $station = [4.,0.];
+    $withGrade = BeamGroundMesh::triangulate($thin,[],static fn($p)=>$p===$station?-.2:0.,[BeamGroundMesh::key($station)=>$station]);
+    check(in_array([4.,0.,-.2],array_merge(...$withGrade),true)
+        && abs(array_sum(array_map(static fn($t)=>BeamPolygon::cross(...$t)/2,$withGrade))-100.)<1e-8,
+        'A grade change on a straight pavement edge remains a mesh vertex after clipping cuts are dissolved');
 })();
