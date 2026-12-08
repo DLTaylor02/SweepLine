@@ -1,5 +1,16 @@
+<?php
+$viewTitle = match ($path ?? '/') {
+    '/manage' => 'Settings',
+    '/users' => 'Users',
+    '/history' => 'History',
+    '/favorites' => 'Favorites',
+    '/password' => 'Change password',
+    '/regions' => 'Manage regions',
+    default => 'Discovery',
+};
+?>
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?= htmlspecialchars(SweepLine\Version::label(),ENT_QUOTES,'UTF-8') ?></title>
+<html lang="en" data-view-title="<?= htmlspecialchars($viewTitle,ENT_QUOTES,'UTF-8') ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?= htmlspecialchars((empty($pageUser) ? 'Sign in' : $viewTitle).' - SweepLine',ENT_QUOTES,'UTF-8') ?></title>
 <link rel="icon" href="/assets/sweepline.ico?v=<?= filemtime(__DIR__ . '/assets/sweepline.ico') ?>" type="image/x-icon">
 <script src="/assets/theme.js?v=<?= filemtime(__DIR__ . '/assets/theme.js') ?>"></script>
 <link href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css" rel="stylesheet"><link href="/assets/app.css?v=<?= filemtime(__DIR__ . '/assets/app.css') ?>" rel="stylesheet">

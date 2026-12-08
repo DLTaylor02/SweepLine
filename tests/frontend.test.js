@@ -114,6 +114,7 @@ async function testFrontend(sources) {
   check(get('search-progress').value===0&&get('search-progress').max===3,'Area progress uses actual completed coverage');
   check(get('search-stage-label').textContent.includes('Download areas'),'Uncached coverage shows download stage');
   check(get('search-feedback')['aria-busy']==='true','Preparation exposes accessible busy state');
+  check(document.title==='Search - SweepLine','An active discovery search updates the browser tab title');
   let timer=timers.filter(t=>t.active&&t.ms===5000).at(-1);check(!!timer,'Preparation schedules polling');
   await timer.fn();await flush();check(get('status').textContent.includes('No roads match'),'Ready response ends preparation message');
   check(get('search-spinner').hidden&&get('map-spinner').hidden&&get('search-progress').hidden,'Ready response clears all loading indicators');
@@ -127,6 +128,10 @@ async function testFrontend(sources) {
   check(get('search-progress').value===1,'Progress advances with completed areas');
   check(get('search-stage-label').textContent.includes('Analyze roads')&&get('search-progress-label').textContent.includes('1 of 3'),'Analysis stage keeps actual partial-area counts');
   check(JSON.parse(requests.filter(r=>r.path==='/api/search').at(-1).body).min_curve_density_score===4.5,'User-defined fractional density is submitted');
+  get('results').children[0].onclick();await flush();
+  check(document.title==='Test road - SweepLine','Opening a road updates the browser tab title');
+  get('road-detail').children[0].onclick();
+  check(document.title==='Search - SweepLine','Closing a road restores the title for the ongoing search');
   get('results').children[0].onclick();await flush();
   check(get('road-detail').children.find(n=>n.className==='road-name-picker').children.some(n=>n.textContent==='Other Road Name'),'Road details display clickable alternate names without duplicate text');
 
@@ -156,6 +161,7 @@ async function testFrontend(sources) {
   const nameChoices=get('road-detail').children.find(n=>n.className==='road-name-picker');
   nameChoices.children.find(n=>n.textContent==='Other Road Name').onclick();
   check(get('road-detail').children[1].children[0].textContent==='Other Road Name','Clicking alias changes displayed primary name');
+  check(document.title==='Other Road Name - SweepLine','Choosing a primary name also updates the browser tab title');
   check(get('road-detail').children.find(n=>n.className==='road-exports').children.every(n=>n.href.includes('preferred_name=Other%20Road%20Name')),'Selected alias propagates to each export link');
   nameChoices.children.find(n=>n.textContent==='Test road').onclick();
   const heart=get('road-detail').children.find(node=>node.className==='road-direction').children.find(node=>node.className==='favorite-heart');

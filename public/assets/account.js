@@ -28,6 +28,8 @@
   };
   function paint() {
     const signed=!!session.user;
+    const viewTitle=document.documentElement?.dataset?.viewTitle;
+    if(viewTitle)document.title=(signed?viewTitle:'Sign in')+' - SweepLine';
     const required=!!session.user?.must_change_password;
     el('password-open').hidden=!signed;
     el('password-panel').hidden=!signed || !passwordPage;

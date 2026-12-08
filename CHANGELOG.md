@@ -4,6 +4,8 @@ Every commit is a release. Versions are maintained explicitly in VERSION; there 
 
 ## Commit release notes
 
+- **0.201.0:** Show the current page, active search or selected road in the browser tab title.
+
 - **0.200.0:** Use one measured pavement-contact pass for dual-carriageway medians and shoulders. Keep fitting native terrain and refine local gaps or intrusions with conforming triangles, graded joins and shared vertex normals. Preserve the existing terrain resolution, divider walls and tunnel openings. Add coverage for narrow medians, edge heights, structure ownership and mesh seams. Remove BeamNG queue-count limits, retain completed ZIPs for 24 hours and reuse an owner's matching same-version download.
 
 - **0.199.3:** Restore candidate eligibility checks before overlap consolidation, retaining the final combined-result check. An ineligible overlapping extension can no longer hide a qualifying shorter road. Preserve contained-alias deduplication and existing search bounds without adding a recovery pass. Missing-road diagnostics distinguish pre-consolidation exclusions from combined-result failures. Add API selection regressions; individually ineligible pieces no longer combine to meet filters, matching the earlier selection behavior.

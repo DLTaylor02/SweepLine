@@ -8,6 +8,22 @@ let map, ready, roads = [], selected = null, request = 0, pollTimer, activeProfi
 let pendingHistorySearch=false,pendingLegacyHistory=false, activeSearchUser=null, restoredSearchUser=null, explicitSearchParameters=false;
 let currentSearchParameters=null,pendingFavorite=null,pendingHistoryId=null;
 
+function refreshDiscoveryTitle(){
+  if(window.location?.pathname && window.location.pathname!=='/')return;
+  const detail=$('road-detail');
+  const roadName=!detail.hidden&&detail.dataset.roadName;
+  const signedIn=Boolean(window.SweepLineAccount?.user||activeSearchUser);
+  const label=roadName||($('search-feedback').dataset.busy==='true'?'Search':signedIn?'Discovery':'Sign in');
+  document.title=label+' - SweepLine';
+}
+
+function hideRoadDetail(){
+  const detail=$('road-detail');
+  detail.hidden=true;
+  delete detail.dataset.roadName;
+  refreshDiscoveryTitle();
+}
+
 const discoveryTabs=['zip','custom','discoveries'];
 function showDiscoveryTab(name,focus=false){
   if(!discoveryTabs.includes(name))return;
@@ -152,6 +168,7 @@ function setStatus(message, busy=false, preparation=null) {
   $('status').textContent=message;
   $('search-feedback').hidden=!message&&!busy;
   $('search-feedback').dataset.busy=String(busy);
+  refreshDiscoveryTitle();
   $('search-feedback').setAttribute('aria-busy',String(busy));
   $('search-spinner').hidden=!busy;
   $('search-progress').hidden=!busy;
@@ -275,7 +292,7 @@ $('pick-custom-road').onclick=()=>{
   if(!map){$('custom-road-status').textContent='The map is unavailable. Try reloading Discovery.';return;}
   cancelCustomRoad();showDiscoveryTab('custom');updatePreparationAreas(null);setZipPickMode(false);customPicking=true;
   ++request;clearTimeout(pollTimer);$('submit').disabled=false;setStatus('Choose two points on one continuous road.');
-  $('road-detail').hidden=true;clearRoadEndpoints();
+  hideRoadDetail();clearRoadEndpoints();
   $('pick-custom-road').textContent='Cancel selection';$('pick-custom-road').setAttribute('aria-pressed','true');
   $('map').scrollIntoView({behavior:'smooth',block:'center'});
   map.getCanvas().style.cursor='crosshair';$('custom-road-status').textContent='Click the start point on a road.';
@@ -366,11 +383,12 @@ async function selectRoad(id) {
   if(map && map.getLayer('selected')) { map.setFilter('selected',['==',['get','id'],id]); scheduleRoadFit(); }
   drawRoadEndpoints(road,savedRoadDirection(road));
   const detail=$('road-detail'); detail.replaceChildren(); detail.hidden=false;
-  const close=text('button','Close','road-detail-close');close.onclick=()=>{detail.hidden=true;clearRoadEndpoints();window.sweeplineBeamStop?.();};
+  detail.dataset.roadName=road.name;refreshDiscoveryTitle();
+  const close=text('button','Close','road-detail-close');close.onclick=()=>{hideRoadDetail();clearRoadEndpoints();window.sweeplineBeamStop?.();};
   detail.append(close,text('h2',road.name),text('p','Loading score breakdown…'));
   try {
     const data=(road._snapshot||road._historySnapshot||road.custom_id)?road:await api(`/api/roads/${id}?profile=${encodeURIComponent(activeProfile)}${memberQuery(road)}`);
-    if(selected!==id) return;
+    if(selected!==id||detail.hidden||detail.children[0]!==close) return;
     detail.replaceChildren(close,text('h2',`${data.name} · ${data.score}/100`));
 
     const nameChoices=[...new Set([data.name,...(data.alternate_names||[])])];
@@ -449,6 +467,7 @@ async function selectRoad(id) {
         .catch(e=>{favoriteStatus.textContent='Could not save Favorite preferences: '+e.message;});
     };
     const paintNames=()=>{
+      detail.dataset.roadName=data.name;refreshDiscoveryTitle();
       data.alternate_names=nameChoices.filter(name=>name!==data.name);namePicker.replaceChildren();
       const title=detail.children[1];title.replaceChildren();const primary=text('button',data.name,'primary-road-name');primary.type='button';primary.setAttribute('aria-pressed','true');primary.onclick=()=>chooseName(data.name);title.append(primary,text('span',` · ${data.score}/100`));
       const alias=Array.from(detail.children).find(n=>n.className==='road-aliases');if(alias)alias.textContent=alternateLabel(data);
@@ -601,7 +620,7 @@ function scrollToSearchProgress(){
 
 $('search').onsubmit = event => {
   event.preventDefault();showDiscoveryTab('zip');cancelCustomRoad();updatePreparationAreas(null);clearTimeout(pollTimer);const sequence=++request,form=event.target;
-  $('submit').disabled=true;setStatus('Preparing your road search…',true);$('road-detail').hidden=true;selected=null;clearRoadEndpoints();
+  $('submit').disabled=true;setStatus('Preparing your road search…',true);hideRoadDetail();selected=null;clearRoadEndpoints();
   const payload={...searchParameters(form),_recorded:event.fromHistory===true};
   scrollToSearchProgress();rememberSearch(payload);discover(payload,sequence);
 };
@@ -628,7 +647,7 @@ async function openLegacyHistory(){
     if(legacyQuery.has('max_stops'))parameters.max_stops=Number(legacyQuery.get('max_stops'));
     const entry=entries.find(row=>sameHistoryFilters(row.parameters,parameters));
     if(entry){window.history?.replaceState?.(null,'','/?history='+encodeURIComponent(entry.id));await openHistory(entry.id);return;}
-    roads=[];render();selected=null;clearRoadEndpoints();$('road-detail').hidden=true;
+    roads=[];render();selected=null;clearRoadEndpoints();hideRoadDetail();
     showDiscoveryTab('zip');
     setStatus('This older link has no matching saved History entry. Its filters are loaded. Choose Discover roads to run a new search.');
   }catch(error){if(sequence===request)showSearchError(error,'Opening older History link');}
@@ -637,7 +656,7 @@ async function openLegacyHistory(){
 
 async function openHistory(id){
   clearTimeout(pollTimer);const sequence=++request;
-  selected=null;clearRoadEndpoints();$('road-detail').hidden=true;
+  selected=null;clearRoadEndpoints();hideRoadDetail();
   showDiscoveryTab('discoveries');setStatus('Loading saved search results…',true);
   try{
     const saved=await api('/api/search-history/'+id);if(sequence!==request)return;
@@ -694,11 +713,12 @@ async function applyDiscoverySession(event) {
     ++diagnosticRequest;$('diagnostic-results').replaceChildren();$('diagnostic-status').textContent='';$('diagnostic-submit').disabled=false;
     cancelCustomRoad();++zipPickRequest;setZipPickMode(false);$('pick-zip').disabled=false;$('zip-pick-status').textContent='';
     clearRoadEndpoints();activeSearchUser=null;restoredSearchUser=null;currentSearchParameters=null;
-    ++request;clearTimeout(pollTimer);roads=[];render();$('road-detail').hidden=true;$('submit').disabled=false;setStatus('');
+    ++request;clearTimeout(pollTimer);roads=[];render();hideRoadDetail();$('submit').disabled=false;setStatus('');
     if(map && map.getSource('roads')) { map.getSource('roads').setData(empty());map.getSource('radius').setData(empty()); }
     return;
   }
   activeSearchUser=event.detail.user.id;
+  refreshDiscoveryTitle();
   if(restoredSearchUser!==activeSearchUser) {
     restoredSearchUser=activeSearchUser;
     if(!explicitSearchParameters && restoreSearch(activeSearchUser)) {
