@@ -12,8 +12,15 @@
     check(str_contains(\SweepLine\RoadExport::gpx($road),'creator="'.$label.'"') && str_contains(\SweepLine\RoadExport::gpx($road),'<desc>'.$label),'GPX exposes its generating version');
     check(str_contains(\SweepLine\RoadExport::kml($road),'<description>'.$label),'KMZ document description exposes its generating version');
     check(str_contains(\SweepLine\RoadExport::pdf($road),strtoupper($label)),'PDF prints the generating version');
-    ob_start();require SWEEPLINE_ROOT.'/public/home.php';$html=ob_get_clean();
-    check(str_contains($html,'class="app-version">v'.$version) && str_contains($html,'<title>'.$label.'</title>'),'Shared page header and title show the version');
+    $renderPage=static function(string $path,?array $pageUser):string {
+        ob_start();require SWEEPLINE_ROOT.'/public/home.php';return ob_get_clean();
+    };
+    $html=$renderPage('/',null);
+    check(str_contains($html,'class="app-version">v'.$version.'</b>'),'Shared page header shows the bundled version');
+    check(str_contains($html,'<title>Sign in - SweepLine</title>'),'Signed-out page title identifies the sign-in view');
+    foreach(['/'=>'Discovery','/manage'=>'Settings','/users'=>'Users','/history'=>'History','/favorites'=>'Favorites','/password'=>'Change password','/regions'=>'Manage regions'] as $path=>$view){
+        check(str_contains($renderPage($path,['id'=>1]),'<title>'.$view.' - SweepLine</title>'),'Page title identifies the '.$view.' view');
+    }
     $log=(new \SweepLine\BeamBuildLog())->render([],[],[],[]);
     check(str_contains($log,$label) && str_contains($log,'"sweepline_version": "'.$version.'"'),'BeamNG build diagnostics record their generating version');
 })();

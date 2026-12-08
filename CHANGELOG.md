@@ -4,6 +4,8 @@ Every commit is a release. Versions are maintained explicitly in VERSION; there 
 
 ## Commit release notes
 
+- **0.201.1:** Update the release test to check the version in the shared header and verify contextual browser titles for each page.
+
 - **0.201.0:** Show the current page, active search or selected road in the browser tab title.
 
 - **0.200.0:** Use one measured pavement-contact pass for dual-carriageway medians and shoulders. Keep fitting native terrain and refine local gaps or intrusions with conforming triangles, graded joins and shared vertex normals. Preserve the existing terrain resolution, divider walls and tunnel openings. Add coverage for narrow medians, edge heights, structure ownership and mesh seams. Remove BeamNG queue-count limits, retain completed ZIPs for 24 hours and reuse an owner's matching same-version download.
